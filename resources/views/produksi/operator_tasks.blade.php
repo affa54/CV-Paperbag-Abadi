@@ -12,6 +12,9 @@
                 subtitle="Produk: {{ $spk?->nama_produk_snapshot }} • Target: {{ number_format($tahap?->target_qty ?? 0) }} pcs • Lolos QC: {{ number_format($tahap?->qty_lolos_qc ?? 0) }} pcs"
             >
                 <x-slot:actions>
+                    @if($spk)
+                        <x-ui.button :href="route('produksi.spk.show', $spk)" size="sm" variant="secondary">Detail SPK</x-ui.button>
+                    @endif
                     <x-ui.badge variant="blue">{{ ucfirst($tugas->status) }}</x-ui.badge>
                 </x-slot:actions>
 

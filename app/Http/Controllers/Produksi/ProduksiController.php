@@ -24,9 +24,11 @@ use App\Services\SpkService;
 use App\Services\StockService;
 use App\Support\AuditLogger;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class ProduksiController extends Controller
@@ -55,6 +57,7 @@ class ProduksiController extends Controller
         ]);
 
         $spkService->validatePermintaanCustom($permintaan, $validated['decision'], $validated['catatan_validasi'] ?? null, $request->user());
+
         return back()->with('status', "Permintaan {$permintaan->nomor_permintaan} telah {$validated['decision']}.");
     }
 
@@ -71,6 +74,7 @@ class ProduksiController extends Controller
         ]);
 
         $spk = $spkService->issueSpkCustom($permintaan, $validated, $validated['tahap_ids'], $request->user());
+
         return redirect()->route('produksi.spk.show', $spk)->with('status', "SPK Custom {$spk->nomor_spk} berhasil diterbitkan.");
     }
 
@@ -85,7 +89,7 @@ class ProduksiController extends Controller
             ->with(['produk', 'permintaanProduksi.detailPenjualan.penjualan.pelanggan'])
             ->when($jenis !== '', fn ($q) => $q->where('jenis_spk', $jenis))
             ->when($status !== '', fn ($q) => $q->where('status', $status))
-            ->when($request->filled('q'), fn ($q) => $q->where('nomor_spk','like','%'.$request->string('q').'%'))
+            ->when($request->filled('q'), fn ($q) => $q->where('nomor_spk', 'like', '%'.$request->string('q').'%'))
             ->when($request->filled('prioritas'), fn ($q) => $q->where('prioritas', $request->string('prioritas')))
             ->when($request->filled('target'), fn ($q) => $q->whereDate('tanggal_target_selesai', $request->string('target')))
             ->orderByDesc('created_at')
@@ -126,6 +130,7 @@ class ProduksiController extends Controller
         $spk->load([
             'produk',
             'permintaanProduksi.detailPenjualan.penjualan.pelanggan',
+            'permintaanProduksi.revisiCustom.desainCustom',
             'penerbit',
             'penutup',
             'tahapan.penugasanOperator.operator',
@@ -133,14 +138,17 @@ class ProduksiController extends Controller
             'tahapan.alokasiMesin.mesin', 'tahapan.progresProduksi',
             'bomAktif.detailBom.bahanBaku.satuan',
             'permintaanBahan.detailPermintaan.bahanBaku.satuan',
+            'permintaanBahan.penyerahanBahan.detailPenyerahan.persediaan.itemPersediaan.bahanBaku.satuan',
+            'permintaanBahan.penyerahanBahan.detailPenyerahan.pengembalian',
             'hasilProduksi',
             'serahTerimaProduksi.detailSerahTerima',
-            'pengembalianBahan.detailPengembalian.bahanBaku',
+            'pengembalianBahan.detailPengembalian.bahanBaku.satuan',
         ]);
 
         $bahanList = BahanBaku::query()->with('satuan')->where('is_active', true)->orderBy('nama')->get()
             ->map(function (BahanBaku $b) use ($stockService) {
                 $b->setAttribute('stok_tersedia_live', $stockService->availableForBahan($b->id));
+
                 return $b;
             });
 
@@ -182,8 +190,8 @@ class ProduksiController extends Controller
             'mesin_per_tahap.*' => ['nullable', 'integer', 'exists:mesin,id,status,aktif'],
         ]);
 
-        $mulai = \Carbon\Carbon::parse($validated['rencana_mulai'])->startOfDay()->setHour(8);
-        $selesai = \Carbon\Carbon::parse($validated['rencana_selesai'])->startOfDay()->setHour(17);
+        $mulai = Carbon::parse($validated['rencana_mulai'])->startOfDay()->setHour(8);
+        $selesai = Carbon::parse($validated['rencana_selesai'])->startOfDay()->setHour(17);
         if ($selesai->lessThanOrEqualTo($mulai)) {
             $selesai = $mulai->copy()->addHours(8);
         }
@@ -258,6 +266,7 @@ class ProduksiController extends Controller
             $validated['catatan'] ?? null,
             $request->user()
         );
+
         return back()->with('status', "Permintaan bahan {$permintaan->nomor_permintaan} dikirim ke Gudang.");
     }
 
@@ -281,6 +290,7 @@ class ProduksiController extends Controller
         $this->authorize('manage-spk');
 
         $spkService->closeSpk($spk, $request->input('catatan_penutupan'), $request->user());
+
         return back()->with('status', "SPK {$spk->nomor_spk} berhasil ditutup.");
     }
 
@@ -298,7 +308,7 @@ class ProduksiController extends Controller
                 'spkTahap.spkProduksi.permintaanBahan.penyerahanBahan.detailPenyerahan.pengembalian',
             ])
             ->where('operator_id', $userId)
-            ->whereHas('spkTahap.spkProduksi', fn ($q) => $q->whereNotIn('status', ['diserahkan','ditutup']))
+            ->whereHas('spkTahap.spkProduksi', fn ($q) => $q->whereNotIn('status', ['diserahkan', 'ditutup']))
             ->orderByDesc('ditugaskan_at')
             ->get();
 
@@ -335,27 +345,27 @@ class ProduksiController extends Controller
             'catatan' => ['nullable', 'string'],
         ]);
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($tahap, $request, $validated) {
+        DB::transaction(function () use ($tahap, $request, $validated) {
             $tahap = SpkTahap::lockForUpdate()->findOrFail($tahap->id);
             $tahap->spkProduksi->ensureOpen();
             if ($validated['qty_dikerjakan'] > $tahap->sisaPekerjaan()) {
                 throw new \RuntimeException('Jumlah dikerjakan melebihi sisa pekerjaan tahap ini.');
             }
-        ProgresProduksi::create($validated + [
-            'spk_tahap_id' => $tahap->id,
-            'operator_id' => $request->user()->id,
-        ]);
+            ProgresProduksi::create($validated + [
+                'spk_tahap_id' => $tahap->id,
+                'operator_id' => $request->user()->id,
+            ]);
 
-        PenugasanOperator::query()
-            ->where('spk_tahap_id', $tahap->id)
-            ->where('operator_id', $request->user()->id)
-            ->update(['status' => 'berjalan']);
+            PenugasanOperator::query()
+                ->where('spk_tahap_id', $tahap->id)
+                ->where('operator_id', $request->user()->id)
+                ->update(['status' => 'berjalan']);
 
-        if ($tahap->status === 'menunggu') {
-            $tahap->update(['status' => 'berjalan']);
-        }
+            if ($tahap->status === 'menunggu') {
+                $tahap->update(['status' => 'berjalan']);
+            }
 
-        AuditLogger::record('catat_progres_produksi', $request->user(), $tahap->spkProduksi, $tahap->spkProduksi->nomor_spk);
+            AuditLogger::record('catat_progres_produksi', $request->user(), $tahap->spkProduksi, $tahap->spkProduksi->nomor_spk);
         });
 
         return back()->with('status', 'Progres pekerjaan berhasil dicatat.');
@@ -380,6 +390,7 @@ class ProduksiController extends Controller
         ]);
 
         $pengajuan = $qcService->submitForQc($tahap, (int) $validated['qty_diajukan'], $validated['catatan'] ?? null, $request->user());
+
         return back()->with('status', "Pengajuan QC {$pengajuan->nomor_pengajuan_qc} dikirim ke antrean Staf QC.");
     }
 
@@ -394,6 +405,7 @@ class ProduksiController extends Controller
         ]);
 
         $pengajuan = $reworkService->recordAndSubmitReQc($rework, $validated, $request->user());
+
         return back()->with('status', "Perbaikan dicatat dan diajukan QC Ulang ({$pengajuan->nomor_pengajuan_qc}).");
     }
 
@@ -402,6 +414,7 @@ class ProduksiController extends Controller
         abort_unless($request->user()->hasRole(RoleCode::OPERATOR_PRODUKSI, RoleCode::KEPALA_PRODUKSI), 403);
 
         $serah = $handoverService->submitHandover($spk, $request->input('catatan'), $request->user());
+
         return back()->with('status', "Pengajuan serah terima {$serah->nomor_serah_terima} dikirim ke Gudang.");
     }
 
@@ -417,6 +430,7 @@ class ProduksiController extends Controller
         ]);
 
         $doc = $handoverService->requestMaterialReturn($spk, $validated['items'], $validated['catatan'] ?? null, $request->user());
+
         return back()->with('status', "Pengajuan pengembalian sisa bahan {$doc->nomor_pengembalian} dikirim ke Gudang.");
     }
 }

@@ -295,19 +295,100 @@
                 </x-ui.card>
             @endcan
 
-            <x-ui.card title="Riwayat Serah Terima ke Gudang">
-                @forelse($spk->serahTerimaProduksi as $st)
-                    <div class="p-3.5 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB] text-xs flex items-center justify-between mb-2">
-                        <div>
-                            <p class="font-bold text-[#253047]">{{ $st->nomor_serah_terima }}</p>
-                            <p class="text-[#6B7280] mt-0.5">Diajukan: {{ $st->detailSerahTerima->sum('qty_diajukan') }} pcs • Diterima Gudang: {{ $st->detailSerahTerima->sum('qty_diterima') }} pcs</p>
+            <div class="space-y-6">
+                @php
+                    $currentUser = auth()->user();
+                    $praPackingTahap = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_pra_packing');
+                    $sisaHasilSiapSerah = (int) $spk->hasilProduksi->sum(fn ($h) => max(0, $h->qty_hasil_baik - $h->qty_sudah_diserahkan));
+                    $spkTerbuka = ! in_array($spk->status, [\App\Enums\StatusSpk::DISERAHKAN, \App\Enums\StatusSpk::DITUTUP], true);
+                    $bolehSerahTerima = $spkTerbuka && $sisaHasilSiapSerah > 0 && (
+                        $currentUser->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI)
+                        || ($currentUser->hasRole(\App\Enums\RoleCode::OPERATOR_PRODUKSI) && $praPackingTahap && $praPackingTahap->penugasanOperator->contains('operator_id', $currentUser->id))
+                    );
+
+                    $issuedLines = $spk->permintaanBahan
+                        ->flatMap->penyerahanBahan
+                        ->flatMap->detailPenyerahan
+                        ->filter(fn ($line) => round((float) $line->qty_diserahkan - (float) $line->pengembalian->sum('qty_diajukan'), 4) > 0)
+                        ->values();
+                    $bolehKembalikanBahan = $spk->status !== \App\Enums\StatusSpk::DITUTUP && $issuedLines->isNotEmpty() && (
+                        $currentUser->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI)
+                        || ($currentUser->hasRole(\App\Enums\RoleCode::OPERATOR_PRODUKSI) && $spk->ditugaskanKe($currentUser))
+                    );
+                @endphp
+
+                <x-ui.card title="Riwayat Serah Terima ke Gudang">
+                    @forelse($spk->serahTerimaProduksi as $st)
+                        <div class="p-3.5 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB] text-xs flex items-center justify-between mb-2">
+                            <div>
+                                <p class="font-bold text-[#253047]">{{ $st->nomor_serah_terima }}</p>
+                                <p class="text-[#6B7280] mt-0.5">Diajukan: {{ $st->detailSerahTerima->sum('qty_diajukan') }} pcs • Diterima Gudang: {{ $st->detailSerahTerima->sum('qty_diterima') }} pcs</p>
+                            </div>
+                            <x-ui.badge :variant="$st->status === 'diterima_gudang' ? 'green' : 'yellow'">{{ ucfirst(str_replace('_', ' ', $st->status)) }}</x-ui.badge>
                         </div>
-                        <x-ui.badge :variant="$st->status === 'diterima_gudang' ? 'green' : 'yellow'">{{ ucfirst(str_replace('_', ' ', $st->status)) }}</x-ui.badge>
-                    </div>
-                @empty
-                    <x-ui.empty-state icon="package-check" title="Belum ada serah terima ke Gudang" description="Serah terima dibuat setelah produk lolos QC Pra-Packing." />
-                @endforelse
-            </x-ui.card>
+                    @empty
+                        <x-ui.empty-state icon="package-check" title="Belum ada serah terima ke Gudang" description="Serah terima dibuat setelah produk lolos QC Pra-Packing." />
+                    @endforelse
+
+                    @if($bolehSerahTerima)
+                        <form method="POST" action="{{ route('produksi.spk.serah-terima', $spk) }}" class="mt-4 p-4 rounded-xl bg-green-50 border border-green-200 space-y-3">
+                            @csrf
+                            <div class="text-xs text-green-900">
+                                <p class="font-semibold">Ajukan Serah Terima Hasil ke Gudang ({{ number_format($sisaHasilSiapSerah) }} pcs siap serah)</p>
+                                <p class="mt-0.5">Hasil baik yang sudah lolos QC Pra-Packing akan dikirim ke antrean penerimaan Gudang.</p>
+                            </div>
+                            <div class="flex flex-col sm:flex-row gap-3 sm:items-end">
+                                <div class="flex-1">
+                                    <x-ui.input label="Catatan Serah Terima (Opsional)" name="catatan" placeholder="Misal: Hasil selesai QC Pra-Packing" />
+                                </div>
+                                <x-ui.button type="submit" size="sm" variant="primary" icon="package-check">Ajukan Serah Terima ke Gudang</x-ui.button>
+                            </div>
+                        </form>
+                    @endif
+                </x-ui.card>
+
+                <x-ui.card title="Riwayat Pengembalian Sisa Bahan">
+                    @forelse($spk->pengembalianBahan as $kmb)
+                        <div class="p-3.5 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB] text-xs flex items-center justify-between mb-2">
+                            <div>
+                                <p class="font-bold text-[#253047]">{{ $kmb->nomor_pengembalian }}</p>
+                                <p class="text-[#6B7280] mt-0.5">
+                                    @foreach($kmb->detailPengembalian as $detKmb)
+                                        {{ $detKmb->bahanBaku?->nama }}: {{ $detKmb->qty_diajukan }} {{ $detKmb->bahanBaku?->satuan?->kode }}@if(!$loop->last), @endif
+                                    @endforeach
+                                </p>
+                            </div>
+                            <x-ui.badge :variant="$kmb->status === 'dikonfirmasi' ? 'green' : 'yellow'">{{ ucfirst(str_replace('_', ' ', $kmb->status)) }}</x-ui.badge>
+                        </div>
+                    @empty
+                        <p class="text-xs text-[#6B7280]">Belum ada pengajuan pengembalian sisa bahan.</p>
+                    @endforelse
+
+                    @if($bolehKembalikanBahan)
+                        <form method="POST" action="{{ route('produksi.spk.pengembalian-bahan', $spk) }}" class="mt-4 space-y-3 p-4 rounded-xl bg-blue-50/60 border border-blue-200">
+                            @csrf
+                            <p class="text-xs font-bold text-[#253047]">Ajukan Pengembalian Sisa Bahan ke Gudang</p>
+                            @foreach($issuedLines as $line)
+                                @php
+                                    $bahan = $line->persediaan?->itemPersediaan?->bahanBaku;
+                                    $satuanKode = $bahan?->satuan?->kode;
+                                    $sisaKembali = max(0, round((float) $line->qty_diserahkan - (float) $line->pengembalian->sum('qty_diajukan'), 4));
+                                @endphp
+                                <div class="flex items-center justify-between gap-3 text-xs">
+                                    <input type="hidden" name="items[{{ $line->id }}][detail_penyerahan_bahan_id]" value="{{ $line->id }}">
+                                    <div>
+                                        <span class="font-medium text-[#253047]">{{ $bahan?->nama }}</span>
+                                        <span class="block text-[11px] text-[#6B7280]">{{ $line->penyerahanBahan?->nomor_penyerahan }} · Maks. {{ $sisaKembali }} {{ $satuanKode }}</span>
+                                    </div>
+                                    <input type="number" step="0.0001" min="0" max="{{ $sisaKembali }}" name="items[{{ $line->id }}][qty_diajukan]" value="0" class="w-28 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-right font-semibold">
+                                </div>
+                            @endforeach
+                            <x-ui.input label="Catatan Pengembalian (Opsional)" name="catatan" placeholder="Misal: Sisa bahan tidak terpakai" />
+                            <x-ui.button type="submit" size="sm" variant="primary" icon="undo-2" class="w-full">Kirim Pengembalian Sisa Bahan</x-ui.button>
+                        </form>
+                    @endif
+                </x-ui.card>
+            </div>
         </div>
     </div>
 </x-layouts.app>

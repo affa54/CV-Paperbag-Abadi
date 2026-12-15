@@ -2,15 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Enums\RoleCode;
+use App\Models\BahanBaku;
 use App\Models\KategoriCacat;
+use App\Models\Mesin;
 use App\Models\Produk;
 use App\Models\SpkProduksi;
 use App\Models\TahapProduksi;
 use App\Models\User;
+use App\Services\BomService;
 use App\Services\HandoverService;
 use App\Services\QcService;
 use App\Services\ReworkService;
 use App\Services\SpkService;
+use App\Services\WarehouseService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use RuntimeException;
@@ -53,7 +58,7 @@ class ProductionAndQcModuleTest extends TestCase
 
     public function test_operator_cannot_update_unassigned_stage(): void
     {
-        $operator2 = User::factory()->forRole(\App\Enums\RoleCode::OPERATOR_PRODUKSI)->create();
+        $operator2 = User::factory()->forRole(RoleCode::OPERATOR_PRODUKSI)->create();
         $spk = SpkProduksi::query()->firstOrFail();
         $tahap = $spk->tahapan->firstOrFail();
 
@@ -97,7 +102,7 @@ class ProductionAndQcModuleTest extends TestCase
         }
 
         // Lolos + gagal tidak sama dengan diperiksa -> ditolak
-            $tahapLipat->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 100, 'qty_selesai' => 100]);
+        $tahapLipat->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 100, 'qty_selesai' => 100]);
         $qcrLipat = $qcService->submitForQc($tahapLipat, 100, null, $operator);
         try {
             $qcService->recordInspection($qcrLipat, [
@@ -115,7 +120,7 @@ class ProductionAndQcModuleTest extends TestCase
             'qty_diperiksa' => 100,
             'qty_lolos' => 90,
             'qty_gagal' => 10,
-            'kategori_cacat_id' => \App\Models\KategoriCacat::firstOrFail()->id,
+            'kategori_cacat_id' => KategoriCacat::firstOrFail()->id,
             'catatan' => 'Periksa sambungan lem',
             'tindakan_disarankan' => 'rework',
             'dugaan_penyebab' => 'Proses lipat',
@@ -125,7 +130,7 @@ class ProductionAndQcModuleTest extends TestCase
         $rework = $pemLipat->rework()->firstOrFail();
 
         // Pra-packing lolos 90 pcs, namun masih ada rework terbuka -> serah terima harus terhambat!
-            $tahapPraPacking->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 90, 'qty_selesai' => 90]);
+        $tahapPraPacking->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 90, 'qty_selesai' => 90]);
         $qcrPra = $qcService->submitForQc($tahapPraPacking, 90, null, $operator);
         $qcService->recordInspection($qcrPra, [
             'qty_diperiksa' => 90,
@@ -166,7 +171,7 @@ class ProductionAndQcModuleTest extends TestCase
     {
         $kepalaProduksi = User::query()->where('email', 'kepala.produksi@paperbagabadi.test')->firstOrFail();
         $spk = SpkProduksi::query()->firstOrFail();
-        $machine = \App\Models\Mesin::where('status', 'aktif')->firstOrFail();
+        $machine = Mesin::where('status', 'aktif')->firstOrFail();
         $first = $spk->tahapan->firstOrFail();
         $this->actingAs($kepalaProduksi)->post(route('produksi.spk.schedule', $spk), [
             'rencana_mulai' => now()->toDateString(),
@@ -189,14 +194,14 @@ class ProductionAndQcModuleTest extends TestCase
         }
         $this->assertTrue($previous->equalTo($spk->rencana_selesai));
         $this->assertDatabaseHas('alokasi_mesin', ['mesin_id' => $machine->id, 'spk_tahap_id' => $first->id,
-            'mulai' => $first->refresh()->jadwal_mulai, 'selesai' => $first->jadwal_selesai, 'status'=>'dialokasikan']);
+            'mulai' => $first->refresh()->jadwal_mulai, 'selesai' => $first->jadwal_selesai, 'status' => 'dialokasikan']);
         $assigned = SpkProduksi::whereKeyNot($spk->id)->firstOrFail();
         $this->post(route('produksi.spk.schedule', $assigned), [
             'rencana_mulai' => today()->toDateString(), 'rencana_selesai' => today()->addDays(3)->toDateString(),
         ])->assertSessionHas('error', fn ($msg) => str_contains($msg, 'operator bertabrakan'));
         $this->assertNull($assigned->refresh()->rencana_mulai);
         $other = app(SpkService::class)->issueSpkRestock($spk->produk, [
-            'jumlah_target' => 200, 'prioritas'=>'normal', 'tanggal_target_selesai'=>today()->addDays(3)
+            'jumlah_target' => 200, 'prioritas' => 'normal', 'tanggal_target_selesai' => today()->addDays(3),
         ], $spk->tahapan->pluck('tahap_produksi_id')->all(), $kepalaProduksi);
         $stage = $other->tahapan->firstOrFail();
         $this->post(route('produksi.spk.schedule', $other), [
@@ -206,5 +211,98 @@ class ProductionAndQcModuleTest extends TestCase
         $this->assertNull($other->refresh()->rencana_mulai);
         $this->assertNull($stage->refresh()->jadwal_mulai);
         $this->assertDatabaseMissing('alokasi_mesin', ['spk_tahap_id' => $stage->id]);
+    }
+
+    public function test_spk_show_renders_and_submits_handover_and_material_return_forms(): void
+    {
+        $kepalaProduksi = User::query()->where('email', 'kepala.produksi@paperbagabadi.test')->firstOrFail();
+        $operator = User::query()->where('email', 'operator@paperbagabadi.test')->firstOrFail();
+        $stafQc = User::query()->where('email', 'qc@paperbagabadi.test')->firstOrFail();
+        $pimpinan = User::query()->where('email', 'pimpinan@paperbagabadi.test')->firstOrFail();
+        $petugasGudang = User::query()->where('email', 'petugas.gudang@paperbagabadi.test')->firstOrFail();
+
+        $produk = Produk::query()->where('kode_produk', 'PB-KRF-M')->firstOrFail();
+        $bahan = BahanBaku::query()->firstOrFail();
+        $praPacking = TahapProduksi::query()->where('kode_tahap', 'PRA_PACKING')->firstOrFail();
+
+        $spkService = app(SpkService::class);
+        $spk = $spkService->issueSpkRestock($produk, [
+            'jumlah_target' => 25,
+            'prioritas' => 'normal',
+            'tanggal_target_selesai' => now()->addDays(3)->toDateString(),
+        ], [$praPacking->id], $kepalaProduksi);
+
+        app(BomService::class)->saveBom($spk, [
+            ['bahan_baku_id' => $bahan->id, 'kebutuhan_per_unit' => 0.2, 'toleransi_persen' => 0],
+        ], null, $kepalaProduksi);
+        $detailBom = $spk->fresh('bomAktif.detailBom')->bomAktif->detailBom->firstOrFail();
+        $permintaan = app(BomService::class)->createMaterialRequest($spk, [[
+            'bahan_baku_id' => $bahan->id,
+            'detail_bom_id' => $detailBom->id,
+            'qty_diminta' => 5,
+        ]], today()->toDateString(), null, $kepalaProduksi);
+
+        app(WarehouseService::class)->issueMaterials($permintaan, [[
+            'detail_permintaan_bahan_id' => $permintaan->detailPermintaan()->sole()->id,
+            'qty_diserahkan' => 5,
+        ]], $operator->name, null, $petugasGudang);
+
+        $tahap = $spk->tahapan()->sole();
+        $spkService->assignOperators($tahap, [$operator->id], null, $kepalaProduksi);
+        $tahap->progresProduksi()->create([
+            'operator_id' => $operator->id,
+            'waktu_mulai' => now()->subHour(),
+            'waktu_selesai' => now(),
+            'qty_dikerjakan' => 25,
+            'qty_selesai' => 25,
+        ]);
+        $pengajuan = app(QcService::class)->submitForQc($tahap, 25, null, $operator);
+        app(QcService::class)->recordInspection($pengajuan, [
+            'qty_diperiksa' => 25,
+            'qty_lolos' => 25,
+            'qty_gagal' => 0,
+        ], null, $stafQc);
+
+        $detailPenyerahan = $permintaan->fresh('penyerahanBahan.detailPenyerahan')->penyerahanBahan->firstOrFail()->detailPenyerahan->firstOrFail();
+
+        // Operator melihat tombol Detail SPK pada halaman tugasnya dan melihat kedua form di Detail SPK
+        $this->actingAs($operator)->get(route('produksi.operator.tasks'))
+            ->assertOk()
+            ->assertSee(route('produksi.spk.show', $spk));
+
+        $this->actingAs($operator)->get(route('produksi.spk.show', $spk))
+            ->assertOk()
+            ->assertSee('Ajukan Serah Terima ke Gudang')
+            ->assertSee('Kirim Pengembalian Sisa Bahan');
+
+        // Pimpinan hanya melihat riwayat (read-only), tidak melihat form pengajuan
+        $this->actingAs($pimpinan)->get(route('produksi.spk.show', $spk))
+            ->assertOk()
+            ->assertDontSee('Ajukan Serah Terima ke Gudang')
+            ->assertDontSee('Kirim Pengembalian Sisa Bahan');
+
+        // Kepala Produksi dapat melihat dan mengajukan Serah Terima Hasil dan Pengembalian Sisa Bahan dari Detail SPK
+        $this->actingAs($kepalaProduksi)->get(route('produksi.spk.show', $spk))
+            ->assertOk()
+            ->assertSee('Ajukan Serah Terima ke Gudang')
+            ->assertSee('Kirim Pengembalian Sisa Bahan');
+
+        $this->actingAs($kepalaProduksi)->post(route('produksi.spk.serah-terima', $spk), [
+            'catatan' => 'Siap masuk gudang',
+        ])->assertSessionHas('status');
+
+        $this->actingAs($kepalaProduksi)->post(route('produksi.spk.pengembalian-bahan', $spk), [
+            'catatan' => 'Sisa tidak terpakai',
+            'items' => [[
+                'detail_penyerahan_bahan_id' => $detailPenyerahan->id,
+                'qty_diajukan' => 2,
+            ]],
+        ])->assertSessionHas('status');
+
+        $this->actingAs($kepalaProduksi)->get(route('produksi.spk.show', $spk->fresh()))
+            ->assertOk()
+            ->assertDontSee('Ajukan Serah Terima ke Gudang')
+            ->assertSee('STP-')
+            ->assertSee('KMB-');
     }
 }
