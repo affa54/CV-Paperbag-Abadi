@@ -1,0 +1,243 @@
+CV PAPERBAG ABADI  /  DAFTAR LAYANAN INTERNAL
+16 Desember 2026  ·  ISCP Pertemuan 11
+
+Daftar ini mengikuti menu yang ditampilkan aplikasi untuk masing-masing akun.
+Ada 8 peran dan 53 entri menu, termasuk menu yang dipakai bersama.
+Nama teknis di dalam kurung membantu pengembang mencari rute di routes/web.php.
+Pelanggan dan pemasok berhubungan dengan pegawai. Keduanya tidak memiliki akun.
+
+CARA MEMBACA LAYAR
+  Katalog menampilkan gambar, bahan, ukuran, harga dan stok tiap produk.
+  Klik Pesan untuk membawa produk ke formulir. Ketik alamat penerima langsung
+  atau pilih alamat tersimpan. Ambil sendiri menyembunyikan isian alamat kirim.
+  Pada halaman pesanan, periksa ringkasan dan tindakan berikutnya sebelum
+  membuka pembayaran, desain dan riwayat. Angka persediaan utama adalah jumlah
+  tersedia. Buka rincian untuk fisik, layak, alokasi aktif dan karantina.
+  Pada layar sempit, geser isi tabel jika semua kolom belum terlihat.
+
+MENU DAN TANGGUNG JAWAB
+
+1. Pimpinan
+   Memeriksa penjualan sah, pembayaran terverifikasi, stok minimum dan hasil produksi.
+   Memutus usulan tarif berikut tanggal berlakunya. Rincian operasional dibuka untuk
+   pemantauan.
+   - Ringkasan Kinerja  (dashboard.pimpinan)
+   - Harga & Tarif Custom  (penjualan.harga.index)
+   - Transaksi Penjualan  (penjualan.index)
+   - SPK Produksi  (produksi.spk.index)
+   - Persediaan Gudang  (gudang.persediaan.index)
+   - Laporan Penjualan  (laporan.penjualan)
+   - Laporan Produksi & QC  (laporan.produksi)
+   - Laporan Gudang & Stok  (laporan.gudang)
+
+2. Asisten Pimpinan
+   Memeriksa bukti pembayaran, menyetujui atau menolak penyesuaian stok, dan memutus
+   jumlah pembelian per bahan. Mencatat usulan tarif. Mengelola akun pegawai.
+   - Ringkasan Keputusan  (dashboard.asisten-pimpinan)
+   - Persetujuan PR  (gudang.pr.index)
+   - Penyesuaian Stok  (gudang.opname.index)
+   - Verifikasi Pembayaran  (penjualan.index)
+   - Harga & Tarif Custom  (penjualan.harga.index)
+   - Katalog Produk  (master.produk.index)
+   - Akun Pegawai  (master.users.index)
+
+3. Admin Penjualan
+   Mencatat pelanggan, memilih produk, membuat dan mengubah draf, menyusun penawaran,
+   menyimpan bukti serta mengesahkan pesanan. Memantau hasil Produksi dan pengeluaran
+   Gudang, lalu mencatat penerimaan pelanggan.
+   - Ringkasan Penjualan  (dashboard.penjualan)
+   - Pelanggan  (master.pelanggan.index)
+   - Katalog Produk  (master.produk.index)
+   - Transaksi Penjualan  (penjualan.index)
+   - Buat Ready Stock  (penjualan.ready-stock.create)
+   - Buat Pesanan Custom  (penjualan.custom.create)
+   - Laporan Penjualan  (laporan.penjualan)
+
+4. Kepala Produksi
+   Memvalidasi permintaan Custom, menetapkan jumlah Restock, menyiapkan dan menerbitkan
+   SPK, mengatur urutan, mesin, personel dan kebutuhan bahan. Memutus revisi dan usulan
+   rusak permanen serta menutup SPK.
+   - Ringkasan Produksi  (dashboard.produksi)
+   - Permintaan Custom  (produksi.permintaan.index)
+   - SPK Produksi & RESTOCK  (produksi.spk.index)
+   - Rekomendasi RESTOCK  (gudang.rekomendasi.index)
+   - Pemantauan QC  (qc.index)
+   - Keputusan Produk Rusak  (qc.rusak-permanen.index)
+   - Master Bahan Baku  (master.bahan.index)
+   - Laporan Produksi  (laporan.produksi)
+
+5. Operator Produksi
+   Melihat instruksi dan desain yang disetujui pada pekerjaan yang ditugaskan. Mencatat
+   progres dan hambatan, mengajukan QC, memperbaiki kegagalan, mengembalikan sisa bahan
+   dan menyerahkan hasil.
+   - Ringkasan Tugas  (dashboard.operator)
+   - Pekerjaan Saya & Rework  (produksi.operator.tasks)
+
+6. Staf QC
+   Memeriksa jumlah sesuai sisa antrean, mencatat kategori cacat dan penyebab,
+   mengajukan penanganan barang rusak serta memeriksa ulang hasil perbaikan.
+   - Ringkasan QC  (dashboard.qc)
+   - Antrean Pemeriksaan  (qc.index)
+   - Pengajuan Rusak Permanen  (qc.rusak-permanen.index)
+
+7. Kepala Gudang
+   Menata bahan, lokasi dan pemasok utama, memeriksa saldo dan kartu stok, memulai
+   opname, membuat PR dan menerbitkan PO dari jumlah disetujui. Memutus pembatalan
+   sebelum barang keluar.
+   - Ringkasan Gudang  (dashboard.gudang)
+   - Master Bahan Baku  (master.bahan.index)
+   - Master Supplier  (master.supplier.index)
+   - Persediaan & Kartu Stok  (gudang.persediaan.index)
+   - Rekomendasi Pengadaan  (gudang.rekomendasi.index)
+   - Purchase Requisition (PR)  (gudang.pr.index)
+   - Purchase Order (PO)  (gudang.po.index)
+   - Stock Opname  (gudang.opname.index)
+   - Konfirmasi Pembatalan  (gudang.pembatalan.index)
+   - Laporan Gudang  (laporan.gudang)
+
+8. Petugas Gudang
+   Menerima bahan dan pengganti, memeriksa kondisi, menangani retur, menyerahkan bahan
+   ke SPK dan menerima sisa. Mengonfirmasi hasil produksi, mengambil, mengemas serta
+   mengeluarkan seluruh pesanan dan menerbitkan surat jalan.
+   - Antrean Operasional  (dashboard.petugas-gudang)
+   - Persediaan & Kartu Stok  (gudang.persediaan.index)
+   - Penyerahan Bahan Produksi  (gudang.penyerahan-bahan.index)
+   - Pengembalian Bahan  (gudang.pengembalian-bahan.index)
+   - Penerimaan Hasil Produksi  (gudang.penerimaan-hasil.index)
+   - Picking, Packing & Dispatch  (gudang.penyiapan.index)
+   - Penerimaan Supplier & Inbound QC  (gudang.penerimaan-supplier.index)
+   - Retur & Klaim Supplier  (gudang.klaim.index)
+
+DOKUMEN YANG DAPAT DITUNJUKKAN
+  Katalog PDF          Produk yang dipilih, gambar, spesifikasi dan harga.
+  Penawaran Custom     Spesifikasi dan harga untuk versi yang ditawarkan.
+  Nota penjualan       Pesanan sah, jumlah terverifikasi dan sisa tagihan.
+  Surat jalan          Dokumen pengeluaran setelah pesanan siap dan lunas.
+  PO                   Pesanan pembelian bagi satu pemasok.
+  Laporan PDF/Excel    Penjualan, produksi berikut QC, persediaan dan pengadaan.
+
+ISTILAH DI MENU
+  SPK       Surat Perintah Kerja untuk pesanan khusus atau pengisian stok.
+  BOM       Rincian bahan yang dibutuhkan untuk memenuhi target SPK.
+  QC        Pemeriksaan mutu pada tahap produksi yang diwajibkan.
+  Rework    Perbaikan setelah pemeriksaan gagal. Hasilnya perlu diperiksa ulang.
+  PR        Permintaan pembelian internal yang memerlukan persetujuan.
+  PO        Pesanan kepada pemasok berdasarkan kuantitas PR yang disetujui.
+  Opname    Perbandingan hitung fisik dengan saldo pada sistem.
+  Alokasi   Barang layak yang dicadangkan untuk pesanan tertentu.
+  Karantina Barang bermasalah yang belum dapat digunakan atau dijual.
+
+PENYIMPANAN SQLITE
+  Kerja     database/database.sqlite
+  EXPO      storage/framework/testing/iscp-expo.sqlite
+  Kedua basis memakai skema yang sama. Isi transaksinya berbeda.
+  83 tabel, 952 kolom dan 196 relasi kunci asing pada pemeriksaan lokal.
+
+  Akun, kendali akses dan aktivitas (7)
+    users
+    roles
+    divisi
+    audit_logs
+    riwayat_status
+    notifications
+    attachments
+
+  Pelanggan, katalog dan tarif (8)
+    pelanggan
+    alamat_pelanggan
+    produk
+    harga_produk
+    harga_dasar_custom
+    opsi_custom
+    tarif_custom
+    usulan_harga
+
+  Pesanan, spesifikasi, pembayaran dan penyerahan (10)
+    penjualan
+    detail_penjualan
+    penawaran_harga
+    revisi_custom
+    desain_custom
+    persetujuan_pelanggan
+    detail_biaya_custom
+    pembayaran
+    pembatalan_penjualan
+    pengiriman
+
+  Produksi, kebutuhan, tugas dan jadwal (14)
+    permintaan_produksi
+    spk_produksi
+    tahap_produksi
+    spk_tahap
+    batch_produksi
+    progres_produksi
+    penugasan_operator
+    mesin
+    alokasi_mesin
+    bom_produksi
+    detail_bom
+    permintaan_bahan
+    detail_permintaan_bahan
+    hasil_produksi
+
+  Pemeriksaan mutu dan tindak lanjut (6)
+    pengajuan_qc
+    pemeriksaan_qc
+    kategori_cacat
+    detail_cacat_qc
+    rework
+    rusak_permanen
+
+  Referensi dan persediaan (11)
+    bahan_baku
+    supplier
+    supplier_bahan
+    satuan
+    lokasi_penyimpanan
+    item_persediaan
+    persediaan
+    mutasi_stok
+    alokasi_stok
+    stock_opname
+    detail_stock_opname
+
+  Perpindahan fisik barang (10)
+    penyerahan_bahan
+    detail_penyerahan_bahan
+    pengembalian_bahan
+    detail_pengembalian_bahan
+    serah_terima_produksi
+    detail_serah_terima_produksi
+    penyiapan_barang
+    detail_penyiapan
+    pengeluaran_barang
+    detail_pengeluaran
+
+  Pembelian, penerimaan, retur dan penggantian (9)
+    purchase_requisition
+    detail_pr
+    purchase_order
+    detail_po
+    penerimaan_supplier
+    detail_penerimaan_supplier
+    klaim_supplier
+    retur_supplier
+    penggantian_supplier
+
+  Infrastruktur Laravel (8)
+    cache
+    cache_locks
+    failed_jobs
+    job_batches
+    jobs
+    migrations
+    password_reset_tokens
+    sessions
+
+BATAS DAN DOKUMEN LANJUTAN
+  Bukti pembayaran, kesepakatan dan penerimaan disimpan secara privat.
+  Tidak ada pengiriman otomatis ke bank, WhatsApp atau jasa ekspedisi.
+  Data contoh dan persentase DP demo hanya untuk latihan.
+  ISCP_ALIGNMENT.md memuat skenario EXPO, nama kolom dan pemetaan tabel.
+  FR_TRACEABILITY.md memuat setiap syarat, bukti dan bagian yang masih terbuka.
+  ISCP_PROGRESS.md memuat hasil pengujian dan perubahan per tahap.

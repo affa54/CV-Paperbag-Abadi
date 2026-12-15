@@ -115,6 +115,65 @@ class WarehouseAndProcurementTest extends TestCase
         $this->assertSame($tersediaAwal + 150, $stockService->availableForBahan($bahan->id));
     }
 
+    public function test_partial_pr_and_replacement_fulfil_one_hundred_once(): void
+    {
+        $head = User::where('email', 'kepala.gudang@paperbagabadi.test')->sole();
+        $assistant = User::where('email', 'asisten@paperbagabadi.test')->sole();
+        $clerk = User::where('email', 'petugas.gudang@paperbagabadi.test')->sole();
+        $supplier = Supplier::where('kode_supplier', 'SUP-001')->sole();
+        $paper = BahanBaku::where('kode_bahan', 'BB-KRF-150')->sole();
+        $art = BahanBaku::where('kode_bahan', 'BB-ART-230')->sole();
+        $service = app(ProcurementService::class);
+        $stock = app(StockService::class);
+        $initial = $stock->availableForBahan($paper->id);
+        $pr = $service->createPr(['tanggal_dibutuhkan' => today()->addDays(2), 'alasan' => 'Uji penerimaan'], [
+            ['bahan_baku_id' => $paper->id, 'qty_diminta' => 120],
+            ['bahan_baku_id' => $art->id, 'qty_diminta' => 30],
+        ], true, $head);
+        $line = $pr->detailPr->firstWhere('bahan_baku_id', $paper->id);
+        $pr = $service->decidePr($pr, [$line->id => 100, $pr->detailPr->firstWhere('bahan_baku_id', $art->id)->id => 0], 'disetujui', 'Cukup kraft', $assistant);
+        $this->assertSame(StatusPengadaan::DISETUJUI_SEBAGIAN, $pr->status);
+        $po = $service->createPo($pr, ['supplier_id' => $supplier->id], [['detail_pr_id' => $line->id, 'qty_dipesan' => 100, 'harga_satuan' => 4200]], $head);
+        $this->assertSame($initial, $stock->availableForBahan($paper->id));
+        $detail = $po->detailPo->sole();
+        $receive = function (int $passed, int $failed, ?int $claim = null) use ($service, $po, $detail, $clerk): void {
+            $service->receiveFromSupplier($po->fresh(), ['tanggal_terima' => today(), 'klaim_supplier_id' => $claim], [[
+                'detail_po_id' => $detail->id, 'qty_datang' => $passed + $failed, 'qty_diperiksa' => $passed + $failed,
+                'qty_lolos' => $passed, 'qty_gagal' => $failed, 'catatan_qc' => 'DEMO',
+            ]], $clerk);
+        };
+        $receive(50, 10);
+        $this->assertSame($initial + 50, $stock->availableForBahan($paper->id));
+        $this->assertSame(StatusPengadaan::MENUNGGU_KLAIM, $po->refresh()->status);
+        $claim = $po->klaimSupplier()->sole();
+        $service->confirmReturnToSupplier($claim, 10, 'Kemasan rusak', $clerk);
+        $receive(10, 0, $claim->id);
+        $this->assertSame(StatusPengadaan::DITERIMA_SEBAGIAN, $po->refresh()->status);
+        $this->assertSame($initial + 60, $stock->availableForBahan($paper->id));
+        $receive(40, 0);
+        $this->assertSame(StatusPengadaan::SELESAI_TERIMA, $po->refresh()->status);
+        $this->assertSame($initial + 100, $stock->availableForBahan($paper->id));
+        $this->assertSame(100.0, (float) $detail->refresh()->qty_diterima_lolos);
+        $this->expectException(RuntimeException::class);
+        $receive(1, 0);
+    }
+
+    public function test_primary_supplier_and_active_location_do_not_adjust_inventory(): void
+    {
+        $material = BahanBaku::where('kode_bahan', 'BB-ART-230')->sole();
+        $supplier = Supplier::where('kode_supplier', 'SUP-002')->sole();
+        $before = app(StockService::class)->availableForBahan($material->id);
+        $values = $material->only(['kode_bahan', 'nama', 'kategori', 'satuan_id', 'lokasi_default_id', 'stok_minimum', 'lead_time_hari', 'is_active']);
+        $url = route('master.bahan.update', $material);
+        $this->actingAs(User::where('email', 'kepala.gudang@paperbagabadi.test')->sole())
+            ->put($url, ['supplier_id' => $supplier->id] + $values)->assertSessionHas('status');
+        $this->assertSame($supplier->id, $material->supplier()->wherePivot('is_utama', true)->sole()->id);
+        $this->assertSame(2, $material->supplier()->count());
+        $this->put($url, ['supplier_id' => $supplier->id, 'lokasi_default_id' => app(StockService::class)->defaultQuarantineLocationId()] + $values)
+            ->assertSessionHasErrors('lokasi_default_id');
+        $this->assertSame($before, app(StockService::class)->availableForBahan($material->id));
+    }
+
     public function test_material_issue_over_request_is_rejected_and_opname_requires_approval(): void
     {
         $petugas = User::query()->where('email', 'petugas.gudang@paperbagabadi.test')->firstOrFail();
@@ -150,6 +209,20 @@ class WarehouseAndProcurementTest extends TestCase
         $this->assertSame($fisikAwal, (float) $persediaan->fresh()->stok_fisik);
 
         $warehouseService->approveStockOpname($opname, 'disetujui', 'Disetujui sesuai BA', $asisten);
+        $this->actingAs($asisten)->post(route('gudang.opname.approve', $opname), ['decision' => 'disetujui'])->assertSessionHas('error');
         $this->assertSame($fisikAwal + 12, (float) $persediaan->fresh()->stok_fisik);
+        $allocated = Persediaan::where('stok_teralokasi', '>', 0)->firstOrFail();
+        $before = $allocated->stok_fisik;
+        $recount = $warehouseService->createStockOpname([[
+            'persediaan_id' => $allocated->id, 'stok_fisik' => 0, 'alasan' => 'Hitung ulang alokasi aktif',
+        ]], $allocated->lokasi_penyimpanan_id, today()->toDateString(), null, true, $kepalaGudang);
+        $url = route('gudang.opname.approve', $recount);
+        $this->actingAs($petugas)->post($url, ['decision' => 'disetujui'])->assertForbidden();
+        $this->actingAs($asisten)->post($url, ['decision' => 'disetujui'])->assertSessionHas('error', fn ($message) => str_contains($message, 'teralokasi'));
+        $this->post($url, ['decision' => 'ditolak', 'catatan_persetujuan' => 'Perlu hitung ulang'])->assertSessionHas('status');
+        $this->assertSame($asisten->id, $recount->refresh()->disetujui_oleh);
+        $this->assertNotNull($recount->disetujui_at);
+        $this->assertSame('Perlu hitung ulang', $recount->catatan_persetujuan);
+        $this->assertSame($before, $allocated->refresh()->stok_fisik);
     }
 }

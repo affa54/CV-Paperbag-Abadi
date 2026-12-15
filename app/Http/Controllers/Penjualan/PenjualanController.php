@@ -7,6 +7,7 @@ use App\Models\BahanBaku;
 use App\Models\OpsiCustom;
 use App\Models\Pelanggan;
 use App\Models\Pembayaran;
+use App\Models\PenawaranHarga;
 use App\Models\Pengiriman;
 use App\Models\Penjualan;
 use App\Models\Produk;
@@ -50,9 +51,13 @@ class PenjualanController extends Controller
         return view('penjualan.index', compact('transaksi', 'search', 'jenis', 'status', 'dari', 'sampai'));
     }
 
-    public function createReadyStock(StockService $stockService): View
+    public function createReadyStock(StockService $stockService, ?Penjualan $draft = null): View
     {
         $this->authorize('create', Penjualan::class);
+        if ($draft) {
+            $this->authorize('update', $draft);
+            abort_unless($draft->canEditReadyDraft(), 409, 'Draf sudah diproses atau memiliki pembayaran.');
+        }
 
         $pelangganList = Pelanggan::query()->with('alamat')->where('is_active', true)->orderBy('nama')->get();
 
@@ -64,13 +69,15 @@ class PenjualanController extends Controller
             ->get();
         $stockService->loadProductStock($produkList);
 
-        return view('penjualan.create_ready_stock', compact('pelangganList', 'produkList'));
+        return view('penjualan.create_ready_stock', compact('pelangganList', 'produkList', 'draft'));
     }
 
     private function deliveryRules(): array
     {
         return [
+            'form_id' => ['sometimes', 'uuid', 'unique:penjualan,form_id'],
             'pelanggan_id' => ['required', 'integer', 'exists:pelanggan,id,is_active,1'],
+            'simpan_alamat' => ['sometimes', 'boolean'],
             'alamat_pelanggan_id' => ['exclude_unless:metode_penyerahan,dikirim', 'nullable', 'integer', 'exists:alamat_pelanggan,id'],
             'alamat_pengiriman' => ['exclude_unless:metode_penyerahan,dikirim', 'required_without:alamat_pelanggan_id', 'nullable', 'string', 'max:1000'],
             'nama_penerima' => ['exclude_unless:metode_penyerahan,dikirim', 'nullable', 'string', 'max:120'],
@@ -78,16 +85,20 @@ class PenjualanController extends Controller
         ];
     }
 
-    public function storeReadyStock(Request $request, SalesService $salesService): RedirectResponse
+    public function storeReadyStock(Request $request, SalesService $salesService, ?Penjualan $draft = null): RedirectResponse
     {
         $this->authorize('create', Penjualan::class);
+        if ($draft) {
+            $this->authorize('update', $draft);
+        }
 
         $validated = $request->validate([
             ...$this->deliveryRules(),
             'sumber_pelayanan' => ['required', 'in:whatsapp,datang_langsung'],
             'metode_penyerahan' => ['required', 'in:dikirim,ambil_sendiri'],
+            'versi_draf' => [$draft ? 'required' : 'prohibited', 'string', 'size:64'],
             'tanggal_transaksi' => ['required', 'date'],
-            'jadwal_pengiriman' => ['nullable', 'date'],
+            'jadwal_pengiriman' => ['nullable', 'date', 'after_or_equal:tanggal_transaksi'],
             'biaya_tambahan' => ['nullable', 'numeric', 'min:0'],
             'diskon' => ['nullable', 'numeric', 'min:0'],
             'catatan' => ['nullable', 'string'],
@@ -95,12 +106,13 @@ class PenjualanController extends Controller
             'items' => ['required', 'array', 'min:1'],
             'items.*.produk_id' => ['required', 'distinct', 'exists:produk,id,jenis_produk,ready_stock,is_active,1'],
             'items.*.jumlah_pcs' => ['required', 'integer', 'min:1'],
-        ], ['alamat_pengiriman.required_without' => 'Ketik alamat pengiriman atau gunakan alamat pelanggan yang tersimpan.']);
+        ], ['form_id.unique' => 'Pesanan ini sudah tersimpan. Periksa daftar transaksi sebelum membuat pesanan baru.', 'alamat_pengiriman.required_without' => 'Ketik alamat pengiriman atau gunakan alamat pelanggan yang tersimpan.']);
 
         $penjualan = $salesService->createReadyStock(
             $validated,
             $validated['aksi'] === 'sahkan',
-            $request->user()
+            $request->user(),
+            $draft,
         );
 
         return redirect()
@@ -161,13 +173,14 @@ class PenjualanController extends Controller
             'finishing' => ['nullable', 'string', 'max:120'],
             'jumlah_pcs' => ['required', 'integer', 'min:1'],
             'target_selesai' => ['nullable', 'date', 'after_or_equal:today'],
+            'jadwal_pengiriman' => ['nullable', 'date', 'after_or_equal:today'],
             'catatan_khusus' => ['nullable', 'string'],
             'opsi_ids' => ['nullable', 'array'],
             'opsi_ids.*' => ['integer', 'distinct', 'exists:opsi_custom,id,is_active,1'],
-            'harga_kesepakatan_total' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'harga_kesepakatan_total' => ['prohibited'],
             'desain_file' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg,webp', 'extensions:pdf,png,jpg,jpeg,webp', 'max:10240'],
             'catatan_desain' => ['nullable', 'string'],
-        ], ['alamat_pengiriman.required_without' => 'Ketik alamat pengiriman atau gunakan alamat pelanggan yang tersimpan.']);
+        ], ['form_id.unique' => 'Pesanan ini sudah tersimpan. Periksa daftar transaksi sebelum membuat pesanan baru.', 'alamat_pengiriman.required_without' => 'Ketik alamat pengiriman atau gunakan alamat pelanggan yang tersimpan.']);
 
         $penjualan = $salesService->createCustomOrder(
             $validated,
@@ -197,7 +210,7 @@ class PenjualanController extends Controller
             'persetujuanPelanggan.pencatat', 'persetujuanPelanggan.desainCustom', 'persetujuanPelanggan.penawaranHarga',
             'pembayaran.pencatat',
             'pembayaran.verifikator',
-            'pembatalan',
+            'pembatalan.pengaju', 'pembatalan.konfirmator',
             'alokasiStok.persediaan.lokasiPenyimpanan',
             'penyiapanBarang.detailPenyiapan',
             'pengeluaranBarang',
@@ -209,7 +222,7 @@ class PenjualanController extends Controller
         $pembayaranTervalidasi = $penjualan->verifiedTotal();
         $sisaPembayaran = max(0.0, (float) $penjualan->total_harga - $pembayaranTervalidasi);
 
-        $opsiRevisi = $penjualan->jenis_penjualan === 'custom' && ! $penjualan->disahkan_at
+        $opsiRevisi = $penjualan->jenis_penjualan === 'custom' && (! $penjualan->disahkan_at || $penjualan->status->value === 'disahkan')
             ? OpsiCustom::where('is_active', true)->orderBy('kategori')->orderBy('nama_opsi')->get() : collect();
 
         return view('penjualan.show', compact(
@@ -264,6 +277,7 @@ class PenjualanController extends Controller
             'penawaran_harga_id' => ['required', 'integer'],
             'disetujui_pada' => ['required', 'date', 'before_or_equal:now'],
             'bukti_file' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,webp', 'extensions:pdf,png,jpg,jpeg,webp', 'max:4096'],
+            'bukti_harga' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,webp', 'extensions:pdf,png,jpg,jpeg,webp', 'max:4096'],
             'catatan' => ['nullable', 'string'],
         ]);
 
@@ -277,7 +291,7 @@ class PenjualanController extends Controller
         $this->authorize('update', $penjualan);
 
         $validated = $request->validate([
-            'tanggal_bayar' => ['required', 'date'],
+            'tanggal_bayar' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
             'nominal' => ['required', 'numeric', 'decimal:0,2', 'min:1'],
             'saldo_sebelum' => ['nullable', 'numeric', 'min:0'],
             'metode_pembayaran' => ['required', 'in:transfer,tunai,qris'],
@@ -286,6 +300,7 @@ class PenjualanController extends Controller
             'catatan' => ['nullable', 'string'],
         ]);
 
+        $validated['saldo_sebelum'] ??= $validated['nominal'];
         $salesService->recordPayment($penjualan, $validated, $request->file('bukti_file'), $request->user());
 
         return back()->with('status', 'Bukti pembayaran dicatat dan menunggu verifikasi Asisten Pimpinan.');
@@ -318,6 +333,18 @@ class PenjualanController extends Controller
         return back()->with('status', 'Pengajuan pembatalan berhasil diproses.');
     }
 
+    public function confirmSchedule(Request $request, Penjualan $penjualan, SalesService $salesService): RedirectResponse
+    {
+        $this->authorize('update', $penjualan);
+
+        $data = $request->validate([
+            'tanggal_disepakati' => ['required', 'date_format:Y-m-d', 'after_or_equal:today'],
+        ]);
+        $salesService->confirmSchedule($penjualan, $data['tanggal_disepakati'], $request->user());
+
+        return back()->with('status', 'Jadwal penyerahan telah dikonfirmasi.');
+    }
+
     public function updatePengiriman(Request $request, Pengiriman $pengiriman, SalesService $salesService): RedirectResponse
     {
         $this->authorize('update', $pengiriman->penjualan);
@@ -340,15 +367,25 @@ class PenjualanController extends Controller
         $this->authorize('update', $pengiriman->penjualan);
 
         $validated = $request->validate([
-            'tanggal_diterima' => ['required', 'date'],
+            'tanggal_diterima' => ['required', 'date', 'before_or_equal:now'],
             'nama_penerima' => ['required', 'string', 'max:120'],
-            'bukti_file' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg,webp', 'extensions:pdf,png,jpg,jpeg,webp', 'max:4096'],
+            'bukti_file' => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,webp', 'extensions:pdf,png,jpg,jpeg,webp', 'max:4096'],
             'catatan' => ['nullable', 'string'],
         ]);
 
         $salesService->confirmCustomerReceipt($pengiriman, $validated, $request->file('bukti_file'), $request->user());
 
         return back()->with('status', 'Bukti penerimaan pelanggan tercatat. Transaksi dinyatakan selesai.');
+    }
+
+    public function penawaran(Penjualan $penjualan, PenawaranHarga $penawaran): Response
+    {
+        $this->authorize('view', $penjualan);
+        abort_unless($penawaran->penjualan_id === $penjualan->id, 404);
+        $revision = $penawaran->revisiCustom()->with('detailBiayaCustom')->firstOrFail();
+
+        return Pdf::loadView('pdf.penawaran', ['sale' => $penjualan, 'offer' => $penawaran, 'revision' => $revision])
+            ->setPaper('a4')->stream('Penawaran-'.$penawaran->nomor_penawaran.'.pdf');
     }
 
     public function nota(Penjualan $penjualan): Response
@@ -366,9 +403,10 @@ class PenjualanController extends Controller
         $this->authorize('update', $penjualan);
         $data = $request->validate([
             'jumlah_pcs' => 'required|integer|min:1',
-            'harga_kesepakatan_total' => 'nullable|numeric|decimal:0,2|min:1',
+            'harga_kesepakatan_total' => ['prohibited'],
             'target_selesai' => 'required|date|after_or_equal:today',
-            'catatan_khusus' => 'nullable|string|max:1000',
+            'catatan_khusus' => [$penjualan->disahkan_at ? 'required' : 'nullable', 'string', 'max:1000'],
+            'bukti_perubahan' => [$penjualan->disahkan_at ? 'required' : 'nullable', 'file', 'mimes:pdf,png,jpg,jpeg,webp', 'extensions:pdf,png,jpg,jpeg,webp', 'max:4096'],
             'panjang_cm' => ['sometimes', 'required', 'numeric', 'min:1'],
             'lebar_cm' => ['sometimes', 'required', 'numeric', 'min:1'],
             'tinggi_cm' => ['sometimes', 'required', 'numeric', 'min:1'],

@@ -7,8 +7,8 @@ use App\Enums\StatusQc;
 use App\Enums\StatusSpk;
 use App\Events\CrossDivisionAlert;
 use App\Models\BatchProduksi;
-use App\Models\DetailCacatQc;
 use App\Models\HasilProduksi;
+use App\Models\KategoriCacat;
 use App\Models\PemeriksaanQc;
 use App\Models\PengajuanQc;
 use App\Models\Rework;
@@ -18,6 +18,7 @@ use App\Models\SpkTahap;
 use App\Models\User;
 use App\Support\AuditLogger;
 use App\Support\DocumentNumberGenerator;
+use App\Support\PrivateFile;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -50,6 +51,9 @@ class QcService
                 }
                 $batchId = $lockedRework->batch_produksi_id;
             } else {
+                if ($lockedTahap->progresProduksi->sum('qty_selesai') > $lockedTahap->batasPekerjaan()) {
+                    throw new RuntimeException('Hasil melebihi bahan yang diserahkan atau keluaran tahap sebelumnya.');
+                }
                 if ($qty > $lockedTahap->siapQc($actor)) {
                     throw new RuntimeException('Jumlah melebihi progres operator yang belum diajukan.');
                 }
@@ -154,7 +158,7 @@ class QcService
                 default => StatusQc::LOLOS_SEBAGIAN,
             };
 
-            $fotoPath = $foto ? \App\Support\PrivateFile::store($foto, 'qc_foto') : null;
+            $fotoPath = $foto ? PrivateFile::store($foto, 'qc_foto') : null;
 
             $pemeriksaan = PemeriksaanQc::create([
                 'nomor_pemeriksaan_qc' => DocumentNumberGenerator::next('pemeriksaan_qc', 'nomor_pemeriksaan_qc', 'QCI'),
@@ -200,8 +204,8 @@ class QcService
                 }
                 foreach ($defects as $defect) {
                     if ($defect['qty_cacat'] < 1 || blank($defect['dugaan_penyebab']) ||
-                        ! in_array($defect['tindakan_disarankan'], ['rework','rusak_permanen'], true) ||
-                        ! \App\Models\KategoriCacat::where('is_active', true)->whereKey($defect['kategori_cacat_id'])->exists()) {
+                        ! in_array($defect['tindakan_disarankan'], ['rework', 'rusak_permanen'], true) ||
+                        ! KategoriCacat::where('is_active', true)->whereKey($defect['kategori_cacat_id'])->exists()) {
                         throw new RuntimeException('Lengkapi kategori aktif, jumlah, penyebab dan tindakan untuk setiap cacat.');
                     }
                     $pemeriksaan->detailCacat()->create([
@@ -237,7 +241,7 @@ class QcService
             if ($lockedPengajuan->rework && $sudahDiperiksa + $qtyDiperiksa === $lockedPengajuan->qty_diajukan) {
                 $work = $lockedPengajuan->rework;
                 $work->update(['status' => $work->sisaPerbaikan() > 0 ? 'menunggu_perbaikan' : (
-                    $work->pengajuanQcUlang()->whereHas('pemeriksaanQc', fn ($q) => $q->where('qty_gagal','>',0))->exists()
+                    $work->pengajuanQcUlang()->whereHas('pemeriksaanQc', fn ($q) => $q->where('qty_gagal', '>', 0))->exists()
                         ? 'diteruskan' : 'selesai_lolos'
                 )]);
             }
@@ -270,8 +274,8 @@ class QcService
             abort_unless($actor->hasRole(RoleCode::STAF_QC), 403);
             $pemeriksaan = PemeriksaanQc::lockForUpdate()->findOrFail($pemeriksaan->id);
             $work = $pemeriksaan->rework()->lockForUpdate()->first();
-            if (! $work || ! in_array($work->status, ['menunggu_perbaikan','sedang_diperbaiki'], true) ||
-                $pemeriksaan->rusakPermanen()->where('status','menunggu_keputusan')->exists() || blank($data['alasan'] ?? null)) {
+            if (! $work || ! in_array($work->status, ['menunggu_perbaikan', 'sedang_diperbaiki'], true) ||
+                $pemeriksaan->rusakPermanen()->where('status', 'menunggu_keputusan')->exists() || blank($data['alasan'] ?? null)) {
                 throw new RuntimeException('Periksa alasan dan status tindak lanjut pemeriksaan.');
             }
             $qtyRusak = (int) $data['qty_rusak'];
@@ -279,7 +283,7 @@ class QcService
                 throw new RuntimeException('Jumlah rusak permanen harus valid dan tidak melebihi jumlah gagal QC.');
             }
 
-            $buktiPath = $bukti ? \App\Support\PrivateFile::store($bukti, 'rusak_permanen') : null;
+            $buktiPath = $bukti ? PrivateFile::store($bukti, 'rusak_permanen') : null;
 
             $rusak = RusakPermanen::create([
                 'nomor_rusak' => DocumentNumberGenerator::next('rusak_permanen', 'nomor_rusak', 'RSK'),
@@ -318,7 +322,7 @@ class QcService
             if ($locked->status !== 'menunggu_keputusan') {
                 throw new RuntimeException('Pengajuan rusak permanen ini sudah diputuskan.');
             }
-            if (! in_array($decision, ['disetujui','ditolak'], true) || blank($catatan)) {
+            if (! in_array($decision, ['disetujui', 'ditolak'], true) || blank($catatan)) {
                 throw new RuntimeException('Keputusan dan alasan wajib diisi.');
             }
             $locked->update([

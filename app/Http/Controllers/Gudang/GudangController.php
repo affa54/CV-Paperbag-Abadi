@@ -119,7 +119,7 @@ class GudangController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::PETUGAS_GUDANG, RoleCode::KEPALA_GUDANG, RoleCode::PIMPINAN), 403);
 
         $pengembalian = PengembalianBahan::query()
-            ->with(['spkProduksi', 'detailPengembalian.bahanBaku.satuan', 'pengaju','konfirmator','detailPengembalian.detailPenyerahan.penyerahanBahan','detailPengembalian.lokasiPenyimpanan'])
+            ->with(['spkProduksi', 'detailPengembalian.bahanBaku.satuan', 'pengaju', 'konfirmator', 'detailPengembalian.detailPenyerahan.penyerahanBahan', 'detailPengembalian.lokasiPenyimpanan'])
             ->latest()
             ->paginate(10);
 
@@ -142,6 +142,7 @@ class GudangController extends Controller
         ]);
 
         $warehouseService->confirmMaterialReturn($pengembalian, $validated['items'], $validated['catatan_gudang'] ?? null, $request->user());
+
         return back()->with('status', "Pengembalian bahan {$pengembalian->nomor_pengembalian} berhasil dikonfirmasi.");
     }
 
@@ -150,7 +151,7 @@ class GudangController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::PETUGAS_GUDANG, RoleCode::KEPALA_GUDANG, RoleCode::PIMPINAN), 403);
 
         $serahTerima = SerahTerimaProduksi::query()
-            ->with(['spkProduksi.produk', 'detailSerahTerima.hasilProduksi', 'pengaju','penerima','detailSerahTerima.lokasiPenyimpanan'])
+            ->with(['spkProduksi.produk', 'detailSerahTerima.hasilProduksi', 'pengaju', 'penerima', 'detailSerahTerima.lokasiPenyimpanan'])
             ->latest()
             ->paginate(10);
 
@@ -172,6 +173,7 @@ class GudangController extends Controller
         ]);
 
         $warehouseService->confirmProductionHandover($serahTerima, $validated['items'], $validated['catatan_gudang'] ?? null, $request->user());
+
         return back()->with('status', "Penerimaan hasil {$serahTerima->nomor_serah_terima} berhasil dikonfirmasi.");
     }
 
@@ -180,7 +182,7 @@ class GudangController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::PETUGAS_GUDANG, RoleCode::KEPALA_GUDANG, RoleCode::PIMPINAN), 403);
 
         $penyiapanList = PenyiapanBarang::query()
-            ->with(['penjualan.pelanggan', 'detailPenyiapan.persediaan.lokasiPenyimpanan', 'detailPenyiapan.detailPenjualan', 'pengeluaranBarang'])
+            ->with(['penjualan.pelanggan', 'penjualan.pembayaran', 'penjualan.alamatPelanggan', 'detailPenyiapan.persediaan.lokasiPenyimpanan', 'detailPenyiapan.detailPenjualan', 'pengeluaranBarang'])
             ->orderByRaw("CASE WHEN status IN ('menunggu_picking', 'picking', 'packing', 'siap_dikeluarkan') THEN 0 ELSE 1 END")
             ->latest()
             ->paginate(10);
@@ -198,11 +200,12 @@ class GudangController extends Controller
             'items.*.detail_penyiapan_id' => ['required', 'exists:detail_penyiapan,id'],
             'items.*.qty_diambil' => ['required', 'integer', 'min:0'],
             'items.*.qty_dikemas' => ['required', 'integer', 'min:0'],
-            'items.*.checklist_picking' => ['required','boolean'],
-            'items.*.checklist_packing' => ['required','boolean'],
+            'items.*.checklist_picking' => ['required', 'boolean'],
+            'items.*.checklist_packing' => ['required', 'boolean'],
         ]);
 
         $warehouseService->updatePickingPacking($penyiapan, $validated['items'], $validated['catatan_kemasan'] ?? null, $request->user());
+
         return back()->with('status', "Picking & packing {$penyiapan->nomor_penyiapan} diperbarui.");
     }
 
@@ -218,6 +221,7 @@ class GudangController extends Controller
         ]);
 
         $pengeluaran = $warehouseService->confirmDispatch($penyiapan, $validated, $request->user());
+
         return back()->with('status', "Pengeluaran barang dikonfirmasi. Surat Jalan {$pengeluaran->nomor_surat_jalan} diterbitkan.");
     }
 
@@ -292,6 +296,7 @@ class GudangController extends Controller
         ]);
 
         $warehouseService->approveStockOpname($opname, $validated['decision'], $validated['catatan_persetujuan'] ?? null, $request->user());
+
         return back()->with('status', "Stock opname {$opname->nomor_opname} telah {$validated['decision']}.");
     }
 
@@ -300,7 +305,7 @@ class GudangController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::KEPALA_GUDANG, RoleCode::PIMPINAN), 403);
 
         $pembatalanList = PembatalanPenjualan::query()
-            ->with(['penjualan.pelanggan', 'pengaju', 'konfirmator'])
+            ->with(['penjualan.pelanggan', 'penjualan.alokasiStok', 'penjualan.pengeluaranBarang', 'pengaju', 'konfirmator'])
             ->latest()
             ->paginate(10);
 
@@ -317,6 +322,7 @@ class GudangController extends Controller
         ]);
 
         $salesService->confirmCancellation($pembatalan, (bool) $validated['approve'], $validated['catatan_konfirmasi'] ?? null, $request->user());
+
         return back()->with('status', "Konfirmasi pembatalan {$pembatalan->nomor_pembatalan} diproses.");
     }
 }

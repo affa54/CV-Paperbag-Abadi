@@ -1,4 +1,4 @@
-<x-layouts.app title="Pesanan Ready Stock" pageTitle="Pesanan Ready Stock"
+<x-layouts.app title="Pesanan Ready Stock" :pageTitle="$draft ? 'Ubah draf '.$draft->nomor_penjualan : 'Pesanan Ready Stock'"
     :breadcrumbs="[['label' => 'Penjualan', 'url' => route('penjualan.index')], ['label' => 'Ready Stock']]">
     @php
         $products = $produkList->mapWithKeys(fn ($product) => [$product->id => [
@@ -10,15 +10,22 @@
             'material' => trim($product->bahan_utama.' '.$product->gramatur),
         ]]);
         $selected = $produkList->firstWhere('id', request()->integer('produk'));
-        $items = old('items', [['produk_id' => $selected?->id ?? '', 'jumlah_pcs' => max(100, $selected?->hargaAktif->min('min_qty') ?? 1)]]);
+        $items = old('items', $draft?->detailPenjualan->map->only(['produk_id','jumlah_pcs'])->values()->all() ?? [['produk_id' => $selected?->id ?? '', 'jumlah_pcs' => max(100, $selected?->hargaAktif->min('min_qty') ?? 1)]]);
     @endphp
-    <form method="POST" action="{{ route('penjualan.ready-stock.store') }}"
-        x-data="readyOrder(@js($products), @js($items), @js(old('biaya_tambahan', 0)), @js(old('diskon', 0)))"
+    <form method="POST" action="{{ $draft ? route('penjualan.ready-stock.update', $draft) : route('penjualan.ready-stock.store') }}"
+        x-data="readyOrder(@js($products), @js($items), @js(old('biaya_tambahan', $draft?->biaya_tambahan ?? 0)), @js(old('diskon', $draft?->diskon ?? 0)))"
         class="space-y-5">
         @csrf
+        @if($draft)
+            @method('PUT')
+            <input type="hidden" name="versi_draf" value="{{ old('versi_draf', $draft->readyDraftVersion()) }}">
+            <p class="text-sm text-slate-600">Periksa harga terbaru sebelum menyimpan perubahan.</p>
+        @else
+            <input type="hidden" name="form_id" value="{{ Str::uuid() }}">
+        @endif
         <x-ui.card :padding="false">
-            <x-ui.alamat :pelanggan="$pelangganList">
-                <x-ui.input label="Tanggal transaksi" name="tanggal_transaksi" type="date" :value="today()->toDateString()" required />
+            <x-ui.alamat :pelanggan="$pelangganList" :draft="$draft">
+                <x-ui.input label="Tanggal transaksi" name="tanggal_transaksi" type="date" :value="$draft?->tanggal_transaksi?->toDateString() ?? today()->toDateString()" required />
             </x-ui.alamat>
         </x-ui.card>
 
@@ -82,8 +89,8 @@
                     </template>
                 </div>
                 <div class="grid sm:grid-cols-2 gap-4 pt-4 border-t border-line">
-                    <x-ui.input label="Jadwal kirim atau ambil" name="jadwal_pengiriman" type="date" />
-                    <x-ui.input label="Catatan pesanan" name="catatan" placeholder="Opsional" />
+                    <x-ui.input label="Tanggal yang diminta pelanggan" name="jadwal_pengiriman" type="date" :value="($draft?->tanggal_diminta ?? $draft?->jadwal_pengiriman)?->toDateString()" />
+                    <x-ui.input label="Catatan pesanan" name="catatan" :value="$draft?->catatan" placeholder="Opsional" />
                 </div>
             </x-ui.card>
             <x-ui.card title="Ringkasan pesanan" class="xl:sticky xl:top-20">
@@ -98,11 +105,15 @@
                     <p class="text-xs leading-relaxed text-slate-600">Stok baru dialokasikan setelah pesanan disahkan.</p>
                     <div class="grid gap-2">
                         <x-ui.button type="submit" name="aksi" value="draf" variant="secondary" x-bind:disabled="missingPrice">Simpan draf</x-ui.button>
+                        @if(in_array(config('payments.ready_stock'), [0, '0'], true))
                         <x-ui.button type="submit" name="aksi" value="sahkan" x-bind:disabled="unavailable || missingPrice"
                             x-on:click="if ($el.form.checkValidity() && !confirm('Sahkan pesanan senilai ' + rupiah(total) + ' dan alokasikan stok?')) $event.preventDefault()">
                             Sahkan pesanan
                         </x-ui.button>
-                        <x-ui.button :href="route('penjualan.index')" variant="ghost">Batal</x-ui.button>
+                        @else
+                            <p class="text-xs text-slate-600">{{ is_numeric(config('payments.ready_stock')) ? 'Simpan draf lalu catat pembayaran minimal '.config('payments.ready_stock').'% untuk disahkan.' : 'Syarat pembayaran belum ditetapkan. Pesanan dapat disimpan sebagai draf.' }}</p>
+                        @endif
+                        <x-ui.button :href="$draft ? route('penjualan.show',$draft) : route('penjualan.index')" variant="ghost">Batal</x-ui.button>
                     </div>
                 </div>
             </x-ui.card>

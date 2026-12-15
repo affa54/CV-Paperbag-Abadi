@@ -50,6 +50,17 @@ class BahanBaku extends Model
             ->withTimestamps();
     }
 
+    public function setPrimarySupplier(int $id): void
+    {
+        $supplier = Supplier::where('is_active', true)->lockForUpdate()->findOrFail($id);
+        $this->supplier()->wherePivot('is_utama', true)->get()->each(function (Supplier $old) use ($supplier): void {
+            if (! $old->is($supplier)) {
+                $this->supplier()->updateExistingPivot($old->id, ['is_utama' => false]);
+            }
+        });
+        $this->supplier()->syncWithoutDetaching([$id => ['is_utama' => true]]);
+    }
+
     public function itemPersediaan(): HasOne
     {
         return $this->hasOne(ItemPersediaan::class, 'bahan_baku_id');

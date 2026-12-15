@@ -121,12 +121,52 @@ class SpkProduksi extends Model
     {
         return $this->hasMany(PengembalianBahan::class, 'spk_produksi_id');
     }
+
     public function ditugaskanKe(User $operator): bool
     {
         return $this->tahapan()->whereHas('penugasanOperator', fn ($query) => $query->where('operator_id', $operator->id))->exists();
     }
+
+    public function kapasitasBahan(): int
+    {
+        $lines = $this->bomAktif?->detailBom;
+        if (! $lines || $lines->isEmpty()) {
+            return 0;
+        }
+        $issued = $this->permintaanBahan->flatMap->detailPermintaan->groupBy('detail_bom_id');
+        $returned = $this->pengembalianBahan->flatMap->detailPengembalian->groupBy('bahan_baku_id');
+        $capacity = $this->jumlah_target;
+        foreach ($lines as $line) {
+            $net = ($issued->get($line->id)?->sum('qty_diserahkan') ?? 0) - ($returned->get($line->bahan_baku_id)?->sum('qty_diterima_aktual') ?? 0);
+            if ($line->kebutuhan_per_unit <= 0) {
+                return 0;
+            }
+            $capacity = min($capacity, (int) floor(round($net / $line->kebutuhan_per_unit, 6)));
+        }
+
+        return max(0, $capacity);
+    }
+
+    public function ensureQualityCleared(): void
+    {
+        $required = $this->tahapan->where('wajib_qc', true);
+        if (! $required->contains('titik_qc_kode', 'qc_pra_packing') || $this->jumlah_selesai_baik < 1
+            || $required->contains(fn (SpkTahap $stage): bool => $stage->qty_lolos_qc < $this->jumlah_selesai_baik)
+            || $this->jumlah_selesai_baik !== (int) $this->hasilProduksi()->sum('qty_hasil_baik')) {
+            throw new \RuntimeException('Jumlah produk baik harus didukung hasil seluruh QC wajib termasuk Pra-Packing.');
+        }
+        if ($this->pengajuanQc()->where('status', '!=', 'selesai')->exists()
+            || $this->tahapan()->whereHas('rework', fn ($q) => $q->whereNotIn('status', ['selesai_lolos', 'rusak_permanen', 'diteruskan']))->exists()
+            || RusakPermanen::whereHas('pemeriksaanQc.pengajuanQc', fn ($q) => $q->where('spk_produksi_id', $this->id))->where('status', 'menunggu_keputusan')->exists()) {
+            throw new \RuntimeException('Selesaikan seluruh antrean QC, rework dan keputusan rusak sebelum serah terima.');
+        }
+    }
+
     public function ensureOpen(): void
     {
+        if ($this->status === StatusSpk::DRAF) {
+            throw new \RuntimeException('Terbitkan SPK sebelum memulai pekerjaan.');
+        }
         if (in_array($this->status, [StatusSpk::DITUTUP, StatusSpk::DISERAHKAN], true)) {
             throw new \RuntimeException('SPK sudah diserahkan atau ditutup.');
         }

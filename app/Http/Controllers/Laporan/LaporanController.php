@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Laporan;
 
 use App\Enums\RoleCode;
+use App\Enums\StatusSpk;
 use App\Http\Controllers\Controller;
 use App\Models\DetailCacatQc;
 use App\Models\MutasiStok;
@@ -18,6 +19,7 @@ use App\Support\SpreadsheetExporter;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -67,25 +69,39 @@ class LaporanController extends Controller
 
         [$dari, $sampai] = $this->period($request);
 
+        $request->validate([
+            'jenis_spk' => ['nullable', 'in:custom,restock'],
+            'status' => ['nullable', Rule::enum(StatusSpk::class)],
+            'tenggat' => ['nullable', 'date_format:Y-m-d'],
+        ]);
         $spkRows = SpkProduksi::query()
+            ->when($request->filled('jenis_spk'), fn ($q) => $q->where('jenis_spk', $request->input('jenis_spk')))
+            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->input('status')))
+            ->when($request->filled('tenggat'), fn ($q) => $q->whereDate('tanggal_target_selesai', '<=', $request->input('tenggat')))
             ->with(['serahTerimaProduksi.detailSerahTerima'])
             ->when($dari !== '', fn ($q) => $q->whereDate('created_at', '>=', $dari))
             ->when($sampai !== '', fn ($q) => $q->whereDate('created_at', '<=', $sampai))
             ->orderByDesc('created_at')
             ->get();
 
-        $qcAgg = PemeriksaanQc::query()
-            ->whereHas('pengajuanQc', fn ($q) => $q->whereIn('spk_produksi_id', $spkRows->modelKeys()))
-            ->selectRaw('COALESCE(SUM(qty_diperiksa), 0) as diperiksa, COALESCE(SUM(qty_lolos), 0) as lolos, COALESCE(SUM(qty_gagal), 0) as gagal')
-            ->first();
+        $qcTahap = PemeriksaanQc::query()
+            ->join('pengajuan_qc as pengajuan', 'pengajuan.id', '=', 'pemeriksaan_qc.pengajuan_qc_id')
+            ->join('spk_tahap as tahap', 'tahap.id', '=', 'pengajuan.spk_tahap_id')
+            ->whereIn('pengajuan.spk_produksi_id', $spkRows->modelKeys())
+            ->selectRaw('tahap.nama_tahap_snapshot as nama, COUNT(*) as sesi, SUM(qty_diperiksa) as diperiksa, SUM(qty_lolos) as lolos, SUM(qty_gagal) as gagal')
+            ->groupBy('tahap.nama_tahap_snapshot')
+            ->orderByRaw('MIN(tahap.urutan)')
+            ->get();
 
         $ringkasan = [
             'spk_custom' => $spkRows->where('jenis_spk', 'custom')->count(),
             'spk_restock' => $spkRows->where('jenis_spk', 'restock')->count(),
             'total_rework' => Rework::whereHas('spkTahap', fn ($q) => $q->whereIn('spk_produksi_id', $spkRows->modelKeys()))->count(),
             'total_rusak_permanen' => $spkRows->sum('jumlah_rusak_permanen'),
-            'qc_diperiksa' => (int) ($qcAgg->diperiksa ?? 0),
-            'qc_gagal' => (int) ($qcAgg->gagal ?? 0),
+            'sesi_pemeriksaan' => (int) $qcTahap->sum('sesi'),
+            'hasil_akhir_baik' => $spkRows->sum('jumlah_selesai_baik'),
+            'qc_diperiksa' => (int) $qcTahap->sum('diperiksa'),
+            'qc_gagal' => (int) $qcTahap->sum('gagal'),
         ];
 
         $cacatRingkasan = DetailCacatQc::query()
@@ -106,12 +122,15 @@ class LaporanController extends Controller
                         $s->tanggal_target_selesai?->format('d/m/Y'), $s->status->label(),
                     ])->all(),
                 ],
-                'QC untuk SPK terpilih' => [['Indikator', 'Jumlah'], collect($ringkasan)->map(fn ($value, $key) => [str_replace('_', ' ', $key), $value])->values()->all()],
+                'QC untuk SPK terpilih' => [['Indikator', 'Jumlah'], collect($ringkasan)->merge($qcTahap->flatMap(fn ($row) => [
+                    $row->nama.' · lolos' => (int) $row->lolos,
+                    $row->nama.' · gagal' => (int) $row->gagal,
+                ]))->map(fn ($value, $key) => [str_replace('_', ' ', $key), $value])->values()->all()],
                 'Cacat' => [['Kategori', 'Unit gagal'], $cacatRingkasan->map(fn ($row) => [$row->kategoriCacat->nama, (int) $row->total_cacat])->all()],
             ]);
         }
 
-        return view('laporan.produksi', compact('spkRows', 'ringkasan', 'cacatRingkasan', 'dari', 'sampai'));
+        return view('laporan.produksi', compact('spkRows', 'qcTahap', 'ringkasan', 'cacatRingkasan', 'dari', 'sampai'));
     }
 
     public function gudang(Request $request): View|Response|StreamedResponse
@@ -120,11 +139,15 @@ class LaporanController extends Controller
 
         [$dari, $sampai] = $this->period($request);
 
+        $request->validate(['jenis_item' => ['nullable', 'in:custom,ready_stock,bahan_baku']]);
+        $jenis = $request->input('jenis_item');
         $persediaan = Persediaan::query()
+            ->when($jenis, fn ($q) => $q->whereHas('itemPersediaan', fn ($item) => $item->where('jenis_item', $jenis)))
             ->with(['itemPersediaan.bahanBaku', 'itemPersediaan.produk', 'itemPersediaan.satuan', 'itemPersediaan.detailPenjualan.penjualan', 'lokasiPenyimpanan'])
             ->get();
 
         $mutasi = MutasiStok::query()
+            ->when($jenis, fn ($q) => $q->whereHas('itemPersediaan', fn ($item) => $item->where('jenis_item', $jenis)))
             ->with(['itemPersediaan.bahanBaku', 'itemPersediaan.produk', 'itemPersediaan.detailPenjualan.penjualan', 'pengguna'])
             ->when($dari !== '', fn ($q) => $q->whereDate('created_at', '>=', $dari))
             ->when($sampai !== '', fn ($q) => $q->whereDate('created_at', '<=', $sampai))

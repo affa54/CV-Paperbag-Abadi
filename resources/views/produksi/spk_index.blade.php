@@ -47,7 +47,13 @@
                 <p class="text-xs text-[#6B7280] mt-0.5">
                     {{ $spk->permintaanProduksi ? 'Pelanggan: '.$spk->permintaanProduksi->detailPenjualan?->penjualan?->pelanggan?->nama : 'Stok Gudang (RESTOCK)' }}
                 </p>
-
+                <p class="mt-2 text-xs">
+                    {{ ucfirst($spk->prioritas) }} · {{ $spk->bomAktif ? 'Bahan untuk '.$spk->kapasitasBahan().' tas' : 'Bahan belum ditetapkan' }}
+                    · {{ $spk->tahapan->flatMap->penugasanOperator->pluck('operator.name')->unique()->join(', ') ?: 'Belum ditugaskan' }}
+                </p>
+                @if(!in_array($spk->status->value,['ditutup','diserahkan']) && $spk->tanggal_target_selesai?->lte(today()->addDays(2)))
+                    <strong class="text-xs text-amber-900">{{ $spk->tanggal_target_selesai->lt(today()) ? 'Melewati tenggat' : 'Mendekati tenggat' }}</strong>
+                @endif
                 <div class="mt-4 space-y-1.5">
                     <div class="flex justify-between text-xs">
                         <span class="text-[#6B7280]">Progres Hasil Baik</span>
@@ -75,29 +81,23 @@
     <div>{{ $spkList->links() }}</div>
 
     @can('manage-spk')
+        @if(request()->integer('produk'))
+            <span x-data x-init="$nextTick(() => $dispatch('open-modal', 'modal-spk-restock'))"></span>
+        @endif
         <x-ui.modal name="modal-spk-restock" title="Buat SPK Produksi RESTOCK" maxWidth="lg">
             <form method="POST" action="{{ route('produksi.spk.restock.store') }}" class="space-y-4">
                 @csrf
-                <x-ui.select label="Pilih Produk Ready Stock" name="produk_id" :options="$produkList->pluck('nama', 'id')->toArray()" required />
+                <x-ui.select label="Pilih Produk Ready Stock" name="produk_id" :options="$produkList->mapWithKeys(fn ($item) => [$item->id => $item->nama.' · Tersedia '.$item->stok_tersedia_live.' · Minimum '.$item->stok_minimum])->all()" :selected="request()->integer('produk')" required />
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <x-ui.input label="Jumlah Target" name="jumlah_target" type="number" value="500" suffix="pcs" required />
+                    <x-ui.input label="Jumlah Target" name="jumlah_target" type="number" :value="request()->integer('jumlah', 500)" min="1" suffix="pcs" required />
                     <x-ui.select label="Prioritas" name="prioritas" :options="['rendah' => 'Rendah', 'normal' => 'Normal', 'tinggi' => 'Tinggi', 'mendesak' => 'Mendesak']" selected="normal" required />
                     <x-ui.input label="Target Selesai" name="tanggal_target_selesai" type="date" :value="now()->addDays(7)->toDateString()" required />
                 </div>
-                <div class="space-y-2">
-                    <label class="block text-sm font-medium text-[#253047]">Tahapan Produksi</label>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        @foreach($tahapMaster as $thp)
-                            <label class="flex items-center gap-2 p-2 rounded-lg border border-[#E5E7EB] bg-[#F6F7FB] text-xs cursor-pointer">
-                                <input type="checkbox" name="tahap_ids[]" value="{{ $thp->id }}" @checked($thp->wajib_default) class="rounded border-[#E5E7EB] text-[#333E5B]">
-                                <span>{{ $thp->nama }}</span>
-                            </label>
-                        @endforeach
-                    </div>
-                </div>
-                <x-ui.input label="Instruksi Kerja (Opsional)" name="instruksi_kerja" />
+                @include('produksi.route_fields',['custom'=>false])
+                <x-ui.input label="Alasan restock dan instruksi kerja" name="instruksi_kerja" />
                 <div class="flex justify-end gap-2">
                     <x-ui.button variant="secondary" x-on:click="$dispatch('close-modal', 'modal-spk-restock')">Batal</x-ui.button>
+                    <x-ui.button type="submit" name="aksi" value="draf" variant="secondary">Simpan draf</x-ui.button>
                     <x-ui.button type="submit" variant="primary">Terbitkan SPK RESTOCK</x-ui.button>
                 </div>
             </form>

@@ -18,9 +18,9 @@
         <p>No. Surat Jalan: <strong>{{ $pengeluaran->nomor_surat_jalan }}</strong> | No. Penjualan: <strong>{{ $pengeluaran->penjualan?->nomor_penjualan }}</strong></p>
     </div>
 
-    <p><strong>Pelanggan:</strong> {{ $pengeluaran->penjualan?->pelanggan?->nama }} ({{ $pengeluaran->penjualan?->pelanggan?->no_telepon }})</p>
-    <p><strong>Tujuan:</strong> {{ $pengeluaran->penjualan?->metode_penyerahan === 'ambil_sendiri' ? 'Ambil sendiri di lokasi' : ($pengeluaran->penjualan?->alamatPelanggan?->tujuan() ?? 'Alamat belum tercatat') }}
-        @if($tujuan = $pengeluaran->penjualan?->alamatPelanggan)
+    <p><strong>Pelanggan:</strong> {{ $pengeluaran->penjualan?->namaPemesan() }} ({{ $pengeluaran->penjualan?->teleponPemesan() }})</p>
+    <p><strong>Tujuan:</strong> {{ $pengeluaran->penjualan?->metode_penyerahan === 'ambil_sendiri' ? 'Ambil sendiri di lokasi' : ($pengeluaran->penjualan?->tujuan()?->tujuan() ?? 'Alamat belum tercatat') }}
+        @if($tujuan = $pengeluaran->penjualan?->tujuan())
             <br>{{ $tujuan->nama_penerima }} · {{ $tujuan->no_telepon }}
         @endif</p>
     <p><strong>Tanggal Keluar:</strong> {{ $pengeluaran->tanggal_keluar?->format('d/m/Y') }} | <strong>Penerima dari Gudang:</strong> {{ $pengeluaran->pihak_penerima_gudang }}</p>

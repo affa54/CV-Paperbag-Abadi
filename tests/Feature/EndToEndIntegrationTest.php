@@ -4,7 +4,12 @@ namespace Tests\Feature;
 
 use App\Enums\StatusPenjualan;
 use App\Enums\StatusSpk;
+use App\Models\ItemPersediaan;
 use App\Models\Pelanggan;
+use App\Models\PengajuanQc;
+use App\Models\Penjualan;
+use App\Models\PurchaseRequisition;
+use App\Models\SpkProduksi;
 use App\Models\TahapProduksi;
 use App\Models\User;
 use App\Services\HandoverService;
@@ -14,9 +19,11 @@ use App\Services\SpkService;
 use App\Services\StockService;
 use App\Services\WarehouseService;
 use Database\Seeders\DatabaseSeeder;
+use Database\Seeders\ExpoScenarioSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
 
 class EndToEndIntegrationTest extends TestCase
@@ -62,18 +69,24 @@ class EndToEndIntegrationTest extends TestCase
         ], UploadedFile::fake()->createWithContent('desain.pdf', "%PDF-1.4\n%%EOF\n"), $adminPenjualan);
 
         $salesService->recordCustomerApproval($penjualan, [
+            'bukti_harga' => UploadedFile::fake()->image('harga.png'),
             'desain_custom_id' => $penjualan->detailPenjualan->first()->revisiAktif->desainCustom->first()->id,
             'penawaran_harga_id' => $penjualan->penawaranHarga->first()->id,
             'kanal_persetujuan' => 'whatsapp',
             'disetujui_pada' => now(),
         ], UploadedFile::fake()->image('bukti.jpg'), $adminPenjualan);
 
+        $asisten = User::where('email', 'asisten@paperbagabadi.test')->firstOrFail();
+        $this->actingAs($adminPenjualan)->post(route('penjualan.sahkan', $penjualan))->assertSessionHas('error');
+        $half = ['nominal' => $penjualan->total_harga / 2, 'metode_pembayaran' => 'transfer', 'tanggal_bayar' => today()];
+        $dp = $salesService->recordPayment($penjualan, $half + ['jenis_pembayaran' => 'dp'], null, $adminPenjualan);
+        $salesService->verifyPayment($dp, 'tervalidasi', null, $asisten);
         $salesService->sahkanCustom($penjualan, $adminPenjualan);
 
         // 2. Kepala Produksi validasi permintaan & terbitkan SPK Custom
         $permintaan = $penjualan->detailPenjualan()->firstOrFail()->permintaanProduksi()->firstOrFail();
-        $this->actingAs($adminPenjualan)->post(route('penjualan.sahkan',$penjualan))->assertSessionHas('error');
-        $this->assertSame(1,$permintaan->detailPenjualan->permintaanProduksi()->count());
+        $this->actingAs($adminPenjualan)->post(route('penjualan.sahkan', $penjualan))->assertSessionHas('error');
+        $this->assertSame(1, $permintaan->detailPenjualan->permintaanProduksi()->count());
         $spkService->validatePermintaanCustom($permintaan, 'disetujui', 'Siap dikerjakan', $kepalaProduksi);
 
         $praPackingMaster = TahapProduksi::query()->where('kode_tahap', 'PRA_PACKING')->firstOrFail();
@@ -81,11 +94,12 @@ class EndToEndIntegrationTest extends TestCase
             'prioritas' => 'tinggi',
             'tanggal_target_selesai' => now()->addDays(4)->toDateString(),
         ], [$praPackingMaster->id], $kepalaProduksi);
-        $this->actingAs($kepalaProduksi)->post(route('produksi.permintaan.terbitkan-spk',$permintaan),[
-            'prioritas'=>'tinggi','tanggal_target_selesai'=>now()->addDays(4)->toDateString(),'tahap_ids'=>[$praPackingMaster->id],
+        $this->actingAs($kepalaProduksi)->post(route('produksi.permintaan.terbitkan-spk', $permintaan), [
+            'prioritas' => 'tinggi', 'tanggal_target_selesai' => now()->addDays(4)->toDateString(), 'tahap_ids' => [$praPackingMaster->id],
         ])->assertSessionHas('error');
-        $this->assertSame(1,$permintaan->spkProduksi()->count());
+        $this->assertSame(1, $permintaan->spkProduksi()->count());
 
+        ExpoScenarioSeeder::supply($spk, $kepalaProduksi, $operator, $petugasGudang);
         $tahapPra = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_pra_packing');
         $spkService->assignOperators($tahapPra, [$operator->id], 'Kerjakan E2E', $kepalaProduksi);
 
@@ -96,7 +110,7 @@ class EndToEndIntegrationTest extends TestCase
         $this->actingAs($petugasGudang)->get($designUrl)->assertForbidden();
 
         // 3. Operator ajukan QC Pra-Packing -> Staf QC meloloskan -> Serah Terima ke Gudang
-            $tahapPra->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 120, 'qty_selesai' => 120]);
+        $tahapPra->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 120, 'qty_selesai' => 120]);
         $qcr = $qcService->submitForQc($tahapPra, 120, 'Siap QC akhir', $operator);
         $qcService->recordInspection($qcr, [
             'qty_diperiksa' => 120,
@@ -112,8 +126,8 @@ class EndToEndIntegrationTest extends TestCase
             'detail_serah_terima_id' => $serah->detailSerahTerima->firstOrFail()->id,
             'qty_diterima' => 120,
         ]], 'Lengkap', $petugasGudang);
-        $this->post(route('gudang.penerimaan-hasil.confirm',$serah),['items'=>[[
-            'detail_serah_terima_id'=>$serah->detailSerahTerima->first()->id,'qty_diterima'=>120,
+        $this->post(route('gudang.penerimaan-hasil.confirm', $serah), ['items' => [[
+            'detail_serah_terima_id' => $serah->detailSerahTerima->first()->id, 'qty_diterima' => 120,
         ]]])->assertSessionHas('error');
         $this->get(route('gudang.penerimaan-hasil.index'))->assertOk()->assertSee('Diterima 120');
 
@@ -134,6 +148,9 @@ class EndToEndIntegrationTest extends TestCase
             'qty_dikemas' => 120,
         ]], 'Kemas dus', $petugasGudang);
 
+        $this->assertSame(50, $penjualan->fresh()->dp_persen);
+        $final = $salesService->recordPayment($penjualan, $half + ['jenis_pembayaran' => 'pelunasan'], null, $adminPenjualan);
+        $salesService->verifyPayment($final, 'tervalidasi', null, $asisten);
         $pengeluaran = $warehouseService->confirmDispatch($penyiapan, [
             'tanggal_keluar' => now()->toDateString(),
             'pihak_penerima_gudang' => 'Kurir Internal',
@@ -157,7 +174,7 @@ class EndToEndIntegrationTest extends TestCase
         $salesService->confirmCustomerReceipt($penjualan->pengiriman()->firstOrFail(), [
             'tanggal_diterima' => now(),
             'nama_penerima' => $pelanggan->nama,
-        ], null, $adminPenjualan);
+        ], UploadedFile::fake()->image('terima.png'), $adminPenjualan);
 
         $this->assertSame(StatusPenjualan::SELESAI, $penjualan->fresh()->status);
         $this->assertSame(0.0, (float) $customPersediaan->fresh()->stok_fisik);
@@ -177,37 +194,46 @@ class EndToEndIntegrationTest extends TestCase
         $this->actingAs($pimpinan)->get(route('laporan.produksi'))->assertOk();
         $this->actingAs($pimpinan)->get(route('laporan.gudang'))->assertOk();
 
-        $filter = ['jenis'=>'ready_stock'];
-        $sales = $this->get(route('laporan.penjualan',$filter))->assertOk();
+        $filtered = $this->get(route('laporan.gudang', ['jenis_item' => 'bahan_baku']))->assertOk();
+        foreach (['persediaan', 'mutasi'] as $section) {
+            $this->assertNotEmpty($filtered->viewData($section));
+            $this->assertTrue($filtered->viewData($section)->every('itemPersediaan.jenis_item', 'bahan_baku'));
+        }
+        $this->get(route('laporan.produksi', ['jenis_spk' => 'restock', 'tenggat' => '1900-01-01']))
+            ->assertOk()->assertViewHas('spkRows', fn ($rows) => $rows->isEmpty());
+        $this->get(route('laporan.produksi', ['status' => 'tidak_valid']))->assertSessionHasErrors('status');
+
+        $filter = ['jenis' => 'ready_stock'];
+        $sales = $this->get(route('laporan.penjualan', $filter))->assertOk();
         $this->assertNotEmpty($sales->viewData('rows'));
-        $this->assertTrue($sales->viewData('rows')->every('jenis_penjualan','ready_stock'));
-        $this->assertGreaterThan(0,$sales->viewData('total'));
-        foreach (['penjualan'=>1,'produksi'=>3,'gudang'=>3] as $module => $sheets) {
+        $this->assertTrue($sales->viewData('rows')->every('jenis_penjualan', 'ready_stock'));
+        $this->assertGreaterThan(0, $sales->viewData('total'));
+        foreach (['penjualan' => 1, 'produksi' => 3, 'gudang' => 3] as $module => $sheets) {
             $params = $module === 'penjualan' ? $filter : [];
-            $pdf = $this->get(route('laporan.'.$module,$params+['export'=>'pdf']))->assertOk();
+            $pdf = $this->get(route('laporan.'.$module, $params + ['export' => 'pdf']))->assertOk();
             $this->assertStringStartsWith('%PDF-', $pdf->getContent());
-            $excel = $this->get(route('laporan.'.$module,$params+['export'=>'excel']))->assertOk();
-            $file = tempnam(sys_get_temp_dir(),'iscp');
+            $excel = $this->get(route('laporan.'.$module, $params + ['export' => 'excel']))->assertOk();
+            $file = tempnam(sys_get_temp_dir(), 'iscp');
             try {
                 file_put_contents($file, $excel->streamedContent());
-                $workbook = \PhpOffice\PhpSpreadsheet\IOFactory::load($file);
-                $this->assertSame($sheets,$workbook->getSheetCount());
+                $workbook = IOFactory::load($file);
+                $this->assertSame($sheets, $workbook->getSheetCount());
                 if ($module === 'penjualan') {
                     $rows = $workbook->getSheet(0)->toArray();
                     $total = array_pop($rows);
-                    $this->assertSame((float)$sales->viewData('total'),(float)$total[5]);
-                    $this->assertSame((float)$sales->viewData('verified'),(float)$total[6]);
-                    $this->assertSame($sales->viewData('rows')->pluck('nomor_penjualan')->all(),array_column(array_slice($rows,4),0));
+                    $this->assertSame((float) $sales->viewData('total'), (float) $total[5]);
+                    $this->assertSame((float) $sales->viewData('verified'), (float) $total[6]);
+                    $this->assertSame($sales->viewData('rows')->pluck('nomor_penjualan')->all(), array_column(array_slice($rows, 4), 0));
                 }
             } finally {
                 unlink($file);
             }
         }
-        $this->get(route('laporan.penjualan',['sampai'=>'1900-01-01']))->assertOk()
-            ->assertViewHas('rows',fn($rows)=>$rows->isEmpty())->assertViewHas('total',0);
-        $this->get(route('laporan.gudang',['dari'=>'2026-03-01','sampai'=>'2026-01-01']))->assertSessionHasErrors('sampai');
-        $operator = User::where('email','operator@paperbagabadi.test')->firstOrFail();
-        $this->actingAs($operator)->get(route('laporan.penjualan',['export'=>'excel']))->assertForbidden();
+        $this->get(route('laporan.penjualan', ['sampai' => '1900-01-01']))->assertOk()
+            ->assertViewHas('rows', fn ($rows) => $rows->isEmpty())->assertViewHas('total', 0);
+        $this->get(route('laporan.gudang', ['dari' => '2026-03-01', 'sampai' => '2026-01-01']))->assertSessionHasErrors('sampai');
+        $operator = User::where('email', 'operator@paperbagabadi.test')->firstOrFail();
+        $this->actingAs($operator)->get(route('laporan.penjualan', ['export' => 'excel']))->assertForbidden();
     }
 
     public function test_all_module_pages_render_cleanly_for_authorized_roles(): void
@@ -221,11 +247,11 @@ class EndToEndIntegrationTest extends TestCase
         $petugasGudang = User::query()->where('email', 'petugas.gudang@paperbagabadi.test')->firstOrFail();
 
         $pelanggan = Pelanggan::query()->firstOrFail();
-        $trx = \App\Models\Penjualan::query()->firstOrFail();
-        $spk = \App\Models\SpkProduksi::query()->firstOrFail();
-        $qcr = \App\Models\PengajuanQc::query()->firstOrFail();
-        $pr = \App\Models\PurchaseRequisition::query()->firstOrFail();
-        $itemPers = \App\Models\ItemPersediaan::query()->firstOrFail();
+        $trx = Penjualan::query()->firstOrFail();
+        $spk = SpkProduksi::query()->firstOrFail();
+        $qcr = PengajuanQc::query()->firstOrFail();
+        $pr = PurchaseRequisition::query()->firstOrFail();
+        $itemPers = ItemPersediaan::query()->firstOrFail();
 
         $this->actingAs($asisten)->get(route('master.users.index'))->assertOk();
         $this->actingAs($asisten)->get(route('penjualan.harga.index'))->assertOk();

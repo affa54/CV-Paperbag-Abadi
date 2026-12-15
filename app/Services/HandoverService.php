@@ -10,8 +10,6 @@ use App\Models\DetailPenyerahanBahan;
 use App\Models\DetailSerahTerimaProduksi;
 use App\Models\HasilProduksi;
 use App\Models\PengembalianBahan;
-use App\Models\Rework;
-use App\Models\RusakPermanen;
 use App\Models\SerahTerimaProduksi;
 use App\Models\SpkProduksi;
 use App\Models\User;
@@ -36,29 +34,9 @@ class HandoverService
             if (! $praPacking || $praPacking->qty_lolos_qc <= 0) {
                 throw new RuntimeException('Produk wajib lolos QC Pra-Packing sebelum diserahkan ke Gudang.');
             }
-            abort_unless($actor->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI) || $praPacking->penugasanOperator()->where('operator_id', $actor->id)->exists(), 403);
+            abort_unless($actor->hasRole(RoleCode::KEPALA_PRODUKSI) || $praPacking->penugasanOperator()->where('operator_id', $actor->id)->exists(), 403);
             $lockedSpk->ensureOpen();
-            if ($lockedSpk->pengajuanQc()->where('status', '!=', 'selesai')->exists()) {
-                throw new RuntimeException('Masih ada antrean QC yang belum selesai.');
-            }
-            $tahapIds = $lockedSpk->tahapan->pluck('id');
-            $reworkBelumSelesai = Rework::query()
-                ->whereIn('spk_tahap_id', $tahapIds)
-                ->whereNotIn('status', ['selesai_lolos', 'rusak_permanen', 'diteruskan'])
-                ->exists();
-
-            if ($reworkBelumSelesai) {
-                throw new RuntimeException('Masih terdapat hasil gagal QC / rework yang belum selesai ditindaklanjuti.');
-            }
-
-            $rusakPending = RusakPermanen::query()
-                ->whereHas('pemeriksaanQc.pengajuanQc', fn ($q) => $q->where('spk_produksi_id', $lockedSpk->id))
-                ->where('status', 'menunggu_keputusan')
-                ->exists();
-
-            if ($rusakPending) {
-                throw new RuntimeException('Masih terdapat pengajuan rusak permanen yang belum diputuskan.');
-            }
+            $lockedSpk->ensureQualityCleared();
 
             $availableResults = HasilProduksi::query()
                 ->where('spk_produksi_id', $lockedSpk->id)
@@ -122,7 +100,7 @@ class HandoverService
     public function requestMaterialReturn(SpkProduksi $spk, array $items, ?string $catatan, User $actor): PengembalianBahan
     {
         return DB::transaction(function () use ($spk, $items, $catatan, $actor) {
-            abort_unless($actor->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI) || $spk->ditugaskanKe($actor), 403);
+            abort_unless($actor->hasRole(RoleCode::KEPALA_PRODUKSI) || $spk->ditugaskanKe($actor), 403);
             $pengembalian = PengembalianBahan::create([
                 'nomor_pengembalian' => DocumentNumberGenerator::next('pengembalian_bahan', 'nomor_pengembalian', 'KMB'),
                 'spk_produksi_id' => $spk->id,

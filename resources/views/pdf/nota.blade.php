@@ -34,8 +34,8 @@ footer { position: fixed; bottom: -25pt; font-size: 8pt; color: #505c70 }
     {{ $sale->jenis_penjualan === 'custom' ? 'Pesanan Custom' : 'Ready Stock' }}
 </header>
 <table class="meta"><tr>
-    <td>Kepada<br><strong>{{ $sale->pelanggan->nama }}</strong><br>{{ $sale->pelanggan->no_telepon }}
-        <br>{{ $sale->alamatPelanggan?->tujuan() }}</td>
+    <td>Kepada<br><strong>{{ $sale->namaPemesan() }}</strong><br>{{ $sale->teleponPemesan() }}
+        <br>{{ $sale->tujuan()?->tujuan() }}</td>
     <td class="right">Transaksi {{ $sale->tanggal_transaksi->format('d/m/Y') }}<br>Disahkan {{ $sale->disahkan_at->format('d/m/Y') }} · {{ $sale->pengesah?->name }}
         <br>{{ ucfirst(str_replace('_', ' ', $sale->metode_penyerahan)) }} · {{ $sale->status->label() }}</td>
 </tr></table>
@@ -52,7 +52,7 @@ footer { position: fixed; bottom: -25pt; font-size: 8pt; color: #505c70 }
 @foreach(['Subtotal' => $sale->subtotal, 'Biaya tambahan' => $sale->biaya_tambahan, 'Diskon' => -$sale->diskon, 'Total transaksi' => $sale->total_harga, 'Dibayar dan diverifikasi' => $paid] as $caption => $amount)
 <tr><td>{{ $caption }}</td><td class="right">{{ $rp($amount) }}</td></tr>
 @endforeach
-<tr class="balance"><td>{{ $due > 0 || $paid <= 0 ? 'Sisa tagihan' : 'Lunas' }}</td><td class="right">{{ $rp($due) }}</td></tr>
+<tr class="balance"><td>{{ $due > 0 || $paid <= 0 ? 'Belum Lunas · Sisa tagihan' : 'Lunas' }}</td><td class="right">{{ $rp($due) }}</td></tr>
 </table>
 <h2>Riwayat pembayaran</h2>
 <table>

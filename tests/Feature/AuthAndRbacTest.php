@@ -8,6 +8,7 @@ use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class AuthAndRbacTest extends TestCase
@@ -26,6 +27,10 @@ class AuthAndRbacTest extends TestCase
             ->assertViewHas('demoAccounts', fn ($accounts) => $accounts->isEmpty())
             ->assertDontSee('data-account=', false);
         $this->get('/register')->assertNotFound();
+        $account = User::where('email', 'penjualan@paperbagabadi.test')->sole();
+        $this->assertTrue(Hash::check('password123', $account->password));
+        $this->post('/login', ['email' => $account->email, 'password' => 'sandi-uji-keliru'])->assertSessionHasErrors('email');
+        $this->assertGuest();
     }
 
     public function test_unauthenticated_user_cannot_access_any_role_dashboard(): void

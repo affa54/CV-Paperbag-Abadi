@@ -2,6 +2,7 @@
 
 use App\Enums\RoleCode;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
+use App\Http\Controllers\BerkasController;
 use App\Http\Controllers\Dashboard\RoleDashboardController;
 use App\Http\Controllers\Gudang\GudangController;
 use App\Http\Controllers\Gudang\PengadaanController;
@@ -34,7 +35,7 @@ Route::middleware('guest')->group(function (): void {
 });
 
 Route::middleware(['auth', 'active.user'])->group(function (): void {
-    Route::get('/berkas/{jenis}/{id}', \App\Http\Controllers\BerkasController::class)->whereNumber('id')->name('berkas');
+    Route::get('/berkas/{jenis}/{id}', BerkasController::class)->whereNumber('id')->name('berkas');
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
 
     Route::get('/dashboard', function (Request $request) {
@@ -137,15 +138,19 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
             Route::get('/transaksi', [PenjualanController::class, 'index'])->name('index');
             Route::get('/transaksi/{penjualan}', [PenjualanController::class, 'show'])->name('show');
             Route::get('/transaksi/{penjualan}/nota', [PenjualanController::class, 'nota'])->name('nota');
+            Route::get('/transaksi/{penjualan}/penawaran/{penawaran}', [PenjualanController::class, 'penawaran'])->name('penawaran');
         });
 
         Route::middleware('role:'.RoleCode::ADMIN_PENJUALAN->value)->group(function (): void {
             Route::get('/ready-stock/buat', [PenjualanController::class, 'createReadyStock'])->name('ready-stock.create');
             Route::post('/ready-stock', [PenjualanController::class, 'storeReadyStock'])->name('ready-stock.store');
+            Route::get('/ready-stock/{draft}/ubah', [PenjualanController::class, 'createReadyStock'])->name('ready-stock.edit');
+            Route::put('/ready-stock/{draft}', [PenjualanController::class, 'storeReadyStock'])->name('ready-stock.update');
             Route::get('/custom/buat', [PenjualanController::class, 'createCustom'])->name('custom.create');
             Route::post('/custom/estimasi', [PenjualanController::class, 'estimasi'])->name('custom.estimasi');
             Route::post('/custom', [PenjualanController::class, 'storeCustom'])->name('custom.store');
             Route::post('/transaksi/{penjualan}/sahkan', [PenjualanController::class, 'sahkan'])->name('sahkan');
+            Route::post('/transaksi/{penjualan}/jadwal', [PenjualanController::class, 'confirmSchedule'])->name('jadwal');
             Route::post('/transaksi/{penjualan}/revisi', [PenjualanController::class, 'revisi'])->name('revisi');
             Route::post('/custom/revisi/{revisi}/desain', [PenjualanController::class, 'uploadDesain'])->name('custom.desain.store');
             Route::post('/transaksi/{penjualan}/persetujuan', [PenjualanController::class, 'storePersetujuan'])->name('persetujuan.store');
@@ -172,6 +177,7 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
             Route::post('/permintaan-custom/{permintaan}/validasi', [ProduksiController::class, 'validatePermintaan'])->name('permintaan.validate');
             Route::post('/permintaan-custom/{permintaan}/terbitkan-spk', [ProduksiController::class, 'storeSpkCustom'])->name('permintaan.terbitkan-spk');
             Route::post('/spk/restock', [ProduksiController::class, 'storeSpkRestock'])->name('spk.restock.store');
+            Route::post('/spk/{spk}/terbitkan', [ProduksiController::class, 'publishDraft'])->name('spk.publish');
             Route::post('/spk/{spk}/jadwal', [ProduksiController::class, 'scheduleSpk'])->name('spk.schedule');
             Route::post('/spk/{spk}/bom', [ProduksiController::class, 'saveBom'])->name('spk.bom.store');
             Route::post('/spk/{spk}/permintaan-bahan', [ProduksiController::class, 'storePermintaanBahan'])->name('spk.permintaan-bahan.store');

@@ -13,6 +13,8 @@ use App\Services\SalesService;
 use App\Services\StockService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -155,7 +157,7 @@ class SalesModuleTest extends TestCase
 
     public function test_admin_can_upload_custom_design_and_record_customer_approval_via_http(): void
     {
-        \Illuminate\Support\Facades\Storage::fake('local');
+        Storage::fake('local');
 
         $admin = User::query()->where('email', 'penjualan@paperbagabadi.test')->firstOrFail();
         $pelanggan = Pelanggan::query()->firstOrFail();
@@ -175,7 +177,7 @@ class SalesModuleTest extends TestCase
         $revisi = $custom->detailPenjualan()->firstOrFail()->revisiAktif()->firstOrFail();
 
         $this->actingAs($admin)->post(route('penjualan.custom.desain.store', $revisi), [
-            'desain_file' => \Illuminate\Http\UploadedFile::fake()->image('desain-baru.png'),
+            'desain_file' => UploadedFile::fake()->image('desain-baru.png'),
             'catatan_desain' => 'Logo depan',
         ])->assertRedirect();
 
@@ -188,7 +190,8 @@ class SalesModuleTest extends TestCase
         $this->actingAs($admin)->post(route('penjualan.persetujuan.store', $custom), [
             'desain_custom_id' => $revisi->desainCustom->first()->id,
             'penawaran_harga_id' => $custom->penawaranHarga->first()->id,
-            'bukti_file' => \Illuminate\Http\UploadedFile::fake()->image('bukti.jpg'),
+            'bukti_file' => UploadedFile::fake()->image('bukti.jpg'),
+            'bukti_harga' => UploadedFile::fake()->image('harga.jpg'),
             'kanal_persetujuan' => 'whatsapp',
             'disetujui_pada' => now()->format('Y-m-d H:i:s'),
         ])->assertRedirect()->assertSessionHas('status');
@@ -215,7 +218,20 @@ class SalesModuleTest extends TestCase
         $this->assertSame($awal - 50, $stockService->availableForProduk($produk->id));
 
         $pembatalan = $salesService->requestCancellation($trx, 'Pelanggan batal sebelum kirim', $admin);
-        $salesService->confirmCancellation($pembatalan, true, 'Barang belum keluar', $kepalaGudang);
+        $this->actingAs($kepalaGudang)->get(route('gudang.pembatalan.index'))->assertOk()->assertSee('Alokasi aktif 50 pcs')->assertSee('Belum keluar');
+        $decision = route('gudang.pembatalan.confirm', $pembatalan);
+        $this->post($decision, ['approve' => 1, 'catatan_konfirmasi' => 'Barang belum keluar'])->assertSessionHas('status');
+        $this->post($decision, ['approve' => 1])->assertSessionHas('error');
+        $this->assertSame($kepalaGudang->id, $pembatalan->refresh()->dikonfirmasi_oleh);
+        $this->actingAs($admin)->get(route('penjualan.show', $trx))->assertOk()->assertSee('Barang belum keluar')
+            ->assertSee($kepalaGudang->name)->assertSee($pembatalan->dikonfirmasi_at->format('d/m/Y H:i'));
+        $draft = $salesService->createReadyStock([
+            'pelanggan_id' => $pelanggan->id, 'sumber_pelayanan' => 'whatsapp', 'metode_penyerahan' => 'ambil_sendiri',
+            'items' => [['produk_id' => $produk->id, 'jumlah_pcs' => 10]],
+        ], false, $admin);
+        $this->post(route('penjualan.pembatalan.store', $draft), ['alasan' => 'Pesanan berubah'])->assertSessionHas('status');
+        $this->assertSame(StatusPenjualan::DIBATALKAN, $draft->refresh()->status);
+        $this->assertFalse($draft->alokasiStok()->exists());
 
         $this->assertSame(StatusPenjualan::DIBATALKAN, $trx->fresh()->status);
         $this->assertSame($awal, $stockService->availableForProduk($produk->id));

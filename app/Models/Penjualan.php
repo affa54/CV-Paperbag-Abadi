@@ -14,14 +14,14 @@ class Penjualan extends Model
     protected $table = 'penjualan';
 
     protected $fillable = [
-        'nomor_penjualan',
+        'nomor_penjualan', 'dp_persen', 'kontak_snapshot', 'tujuan_snapshot',
         'pelanggan_id',
         'alamat_pelanggan_id',
         'jenis_penjualan',
         'sumber_pelayanan',
         'metode_penyerahan',
         'tanggal_transaksi',
-        'jadwal_pengiriman',
+        'jadwal_pengiriman', 'tanggal_diminta', 'tanggal_disepakati', 'form_id',
         'status',
         'subtotal',
         'biaya_tambahan',
@@ -37,7 +37,12 @@ class Penjualan extends Model
     {
         return [
             'tanggal_transaksi' => 'date',
+            'kontak_snapshot' => 'array',
+            'tujuan_snapshot' => 'array',
+            'dp_persen' => 'integer',
             'jadwal_pengiriman' => 'date',
+            'tanggal_diminta' => 'date',
+            'tanggal_disepakati' => 'date',
             'status' => StatusPenjualan::class,
             'subtotal' => 'decimal:2',
             'biaya_tambahan' => 'decimal:2',
@@ -89,7 +94,7 @@ class Penjualan extends Model
 
     public function pembatalan(): HasOne
     {
-        return $this->hasOne(PembatalanPenjualan::class, 'penjualan_id');
+        return $this->hasOne(PembatalanPenjualan::class, 'penjualan_id')->latestOfMany();
     }
 
     public function alokasiStok(): HasMany
@@ -116,9 +121,37 @@ class Penjualan extends Model
     {
         return $this->morphMany(RiwayatStatus::class, 'document');
     }
+
+    public function tujuan(): ?AlamatPelanggan
+    {
+        return $this->tujuan_snapshot ? new AlamatPelanggan($this->tujuan_snapshot) : $this->alamatPelanggan;
+    }
+
+    public function namaPemesan(): string
+    {
+        return $this->kontak_snapshot['nama'] ?? $this->pelanggan->nama;
+    }
+
+    public function teleponPemesan(): ?string
+    {
+        return $this->kontak_snapshot ? $this->kontak_snapshot['no_telepon'] : $this->pelanggan->no_telepon;
+    }
+
     public function verifiedTotal(): float
     {
         return round($this->pembayaran->where('status_verifikasi', 'tervalidasi')->sum('nominal'), 2);
+    }
+
+    public function canEditReadyDraft(): bool
+    {
+        return $this->jenis_penjualan === 'ready_stock' && $this->status === StatusPenjualan::DRAF
+            && ! $this->disahkan_at && ! $this->pembayaran->contains(fn (Pembayaran $payment): bool => $payment->status_verifikasi !== 'ditolak')
+            && ! $this->alokasiStok()->exists();
+    }
+
+    public function readyDraftVersion(): string
+    {
+        return hash('sha256', $this->id.'|'.implode(',', $this->detailPenjualan->modelKeys()));
     }
 
     public function canIssueReceipt(): bool

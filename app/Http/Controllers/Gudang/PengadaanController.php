@@ -6,12 +6,13 @@ use App\Enums\RoleCode;
 use App\Enums\StatusPengadaan;
 use App\Http\Controllers\Controller;
 use App\Models\BahanBaku;
-use App\Models\DetailBom;
+use App\Models\DetailPo;
 use App\Models\KlaimSupplier;
 use App\Models\LokasiPenyimpanan;
 use App\Models\Produk;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseRequisition;
+use App\Models\SpkProduksi;
 use App\Models\Supplier;
 use App\Services\ProcurementService;
 use App\Services\StockService;
@@ -35,9 +36,9 @@ class PengadaanController extends Controller
             ->map(function (BahanBaku $b) use ($stockService, $procurement) {
                 $tersedia = $stockService->availableForBahan($b->id);
                 $kebutuhanSpk = $procurement->outstandingMaterials($b);
-                $openPo = \App\Models\DetailPo::where('bahan_baku_id',$b->id)->whereHas('purchaseOrder',fn ($q) => $q->whereIn('status',[
+                $openPo = DetailPo::where('bahan_baku_id', $b->id)->whereHas('purchaseOrder', fn ($q) => $q->whereIn('status', [
                     StatusPengadaan::DITERBITKAN, StatusPengadaan::DITERIMA_SEBAGIAN, StatusPengadaan::MENUNGGU_KLAIM,
-                ]))->get()->sum(fn ($line) => max(0,$line->qty_dipesan - $line->qty_diterima_lolos));
+                ]))->get()->sum(fn ($line) => max(0, $line->qty_dipesan - $line->qty_diterima_lolos));
                 $b->setAttribute('po_terbuka', $openPo);
                 $kekurangan = max(0, $b->stok_minimum + $kebutuhanSpk - $tersedia - $openPo);
 
@@ -50,17 +51,23 @@ class PengadaanController extends Controller
             ->filter(fn (BahanBaku $b) => $b->stok_tersedia_live < (float) $b->stok_minimum || $b->saran_beli > 0)
             ->values();
 
+        $inProgress = SpkProduksi::where('jenis_spk', 'restock')->whereNotIn('status', ['draf', 'diserahkan', 'ditutup'])
+            ->with('serahTerimaProduksi.detailSerahTerima')->get()->groupBy('produk_id')
+            ->map(fn ($orders) => $orders->sum(fn ($order) => max(0, $order->jumlah_target - $order->jumlah_rusak_permanen
+                - $order->serahTerimaProduksi->flatMap->detailSerahTerima->sum('qty_diterima'))));
         $rekomendasiProduk = Produk::query()
             ->with('satuan')
             ->where('jenis_produk', 'ready_stock')
             ->where('is_active', true)
-            ->get()
-            ->map(function (Produk $p) use ($stockService) {
-                $tersedia = $stockService->availableForProduk($p->id);
-                $p->setAttribute('stok_tersedia_live', $tersedia);
-                $p->setAttribute('saran_restock', max(0, $p->stok_minimum - $tersedia));
-                return $p;
-            })
+            ->get();
+        $stockService->loadProductStock($rekomendasiProduk);
+        $rekomendasiProduk = $rekomendasiProduk->map(function (Produk $p) use ($inProgress) {
+            $remaining = $inProgress->get($p->id, 0);
+            $p->setAttribute('dalam_produksi', $remaining);
+            $p->setAttribute('saran_restock', max(0, $p->stok_minimum - $p->stok_tersedia_live - $remaining));
+
+            return $p;
+        })
             ->filter(fn (Produk $p) => $p->stok_tersedia_live < $p->stok_minimum)
             ->values();
 
@@ -104,7 +111,7 @@ class PengadaanController extends Controller
         $this->authorize('manage-warehouse-procurement');
         $procurement->submitPr($pr, $request->user());
 
-        return back()->with('status','PR diajukan kepada Asisten Pimpinan.');
+        return back()->with('status', 'PR diajukan kepada Asisten Pimpinan.');
     }
 
     public function prShow(PurchaseRequisition $pr): View
@@ -125,7 +132,7 @@ class PengadaanController extends Controller
             'decision' => ['required', 'in:disetujui,ditolak'],
             'catatan_keputusan' => ['nullable', 'string'],
             'qty_disetujui' => ['nullable', 'array'],
-            'qty_disetujui.*' => ['numeric','min:0'],
+            'qty_disetujui.*' => ['numeric', 'min:0'],
         ]);
 
         $procurementService->decidePr(
@@ -166,6 +173,7 @@ class PengadaanController extends Controller
         ]);
 
         $po = $procurementService->createPo($pr, $validated, $validated['items'], $request->user());
+
         return redirect()->route('gudang.po.index')->with('status', "PO {$po->nomor_po} berhasil diterbitkan.");
     }
 
@@ -184,7 +192,7 @@ class PengadaanController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::PETUGAS_GUDANG, RoleCode::KEPALA_GUDANG, RoleCode::PIMPINAN), 403);
 
         $poTerbuka = PurchaseOrder::query()
-            ->with(['supplier', 'detailPo.bahanBaku.satuan', 'klaimSupplier','detailPo.detailPenerimaan.penerimaanSupplier'])
+            ->with(['supplier', 'detailPo.bahanBaku.satuan', 'klaimSupplier', 'detailPo.detailPenerimaan.penerimaanSupplier'])
             ->whereIn('status', [StatusPengadaan::DITERBITKAN->value, StatusPengadaan::DITERIMA_SEBAGIAN->value, StatusPengadaan::MENUNGGU_KLAIM->value])
             ->latest()
             ->get();
@@ -203,7 +211,7 @@ class PengadaanController extends Controller
             'nomor_surat_jalan_supplier' => ['nullable', 'string', 'max:80'],
             'klaim_supplier_id' => ['nullable', 'exists:klaim_supplier,id'],
             'catatan' => ['nullable', 'string'],
-            'lanjutan_id' => ['nullable','integer'],
+            'lanjutan_id' => ['nullable', 'integer'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.detail_po_id' => ['required', 'exists:detail_po,id'],
             'items.*.qty_datang' => ['required', 'numeric', 'min:0'],
@@ -212,11 +220,12 @@ class PengadaanController extends Controller
             'items.*.qty_gagal' => ['required', 'numeric', 'min:0'],
             'items.*.lokasi_penyimpanan_id' => ['nullable', 'exists:lokasi_penyimpanan,id'],
             'items.*.catatan_qc' => ['nullable', 'string'],
-            'items.*.bukti_file' => ['nullable','file','mimes:png,jpg,jpeg,webp,pdf','extensions:png,jpg,jpeg,webp,pdf','max:4096'],
-            'items.*.kondisi' => ['nullable','string','max:100'],
+            'items.*.bukti_file' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp,pdf', 'extensions:png,jpg,jpeg,webp,pdf', 'max:4096'],
+            'items.*.kondisi' => ['nullable', 'string', 'max:100'],
         ]);
 
         $doc = $procurementService->receiveFromSupplier($po, $validated, $validated['items'], $request->user());
+
         return back()->with('status', "Penerimaan & Inbound QC {$doc->nomor_penerimaan} tersimpan.");
     }
 
@@ -242,6 +251,7 @@ class PengadaanController extends Controller
         ]);
 
         $retur = $procurementService->confirmReturnToSupplier($klaim, (float) $validated['qty_retur'], $validated['catatan'] ?? null, $request->user());
+
         return back()->with('status', "Retur {$retur->nomor_retur} dikonfirmasi; stok karantina berkurang.");
     }
 }

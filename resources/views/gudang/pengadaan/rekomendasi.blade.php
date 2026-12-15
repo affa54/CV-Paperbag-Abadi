@@ -32,7 +32,11 @@
                         <td class="px-4 py-3 font-medium">{{ $p->nama }}</td>
                         <td class="px-4 py-3 text-[#DC2626] font-semibold">{{ number_format($p->stok_tersedia_live) }} pcs</td>
                         <td class="px-4 py-3">{{ number_format($p->stok_minimum) }} pcs</td>
-                        <td class="px-4 py-3 font-bold text-[#333E5B]">{{ number_format($p->saran_restock) }} pcs</td>
+                        <td class="px-4 py-3 font-bold text-[#333E5B]">{{ number_format($p->saran_restock) }} pcs<p class="text-xs font-normal">{{ $p->dalam_produksi }} pcs dalam SPK aktif</p>
+                            @if($p->saran_restock && auth()->user()->can('manage-spk'))
+                                <a class="underline" href="{{ route('produksi.spk.index', ['produk'=>$p->id, 'jumlah'=>$p->saran_restock]) }}">Tinjau restock</a>
+                            @endif
+                        </td>
                     </tr>
                 @empty
                     <tr><td colspan="5"><x-ui.empty-state icon="check-circle-2" title="Seluruh stok produk Ready Stock di atas batas minimum" /></td></tr>

@@ -10,7 +10,7 @@ class PenawaranHarga extends Model
     protected $table = 'penawaran_harga';
 
     protected $fillable = [
-        'nomor_penawaran',
+        'nomor_penawaran', 'bukti_harga_path',
         'penjualan_id',
         'revisi_custom_id',
         'tanggal_penawaran',

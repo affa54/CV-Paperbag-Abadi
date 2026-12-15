@@ -14,7 +14,7 @@ class SpkTahap extends Model
         'spk_produksi_id',
         'tahap_produksi_id',
         'urutan',
-        'nama_tahap_snapshot',
+        'nama_tahap_snapshot', 'jumlah_tenaga_kerja', 'alasan_tanpa_qc',
         'titik_qc_kode',
         'standar_qc_snapshot',
         'wajib_qc',
@@ -79,19 +79,24 @@ class SpkTahap extends Model
     {
         return $this->hasMany(Rework::class, 'spk_tahap_id');
     }
+
+    public function batasPekerjaan(): int
+    {
+        $previous = $this->spkProduksi->tahapan->where('urutan', '<', $this->urutan)->sortByDesc('urutan')->first();
+        $ready = $previous ? ($previous->wajib_qc ? $previous->qty_lolos_qc : $previous->progresProduksi->sum('qty_selesai')) : $this->target_qty;
+
+        return min($this->target_qty, $ready, $this->spkProduksi->kapasitasBahan());
+    }
+
     public function sisaPekerjaan(): int
     {
-        $previous = self::query()->where('spk_produksi_id', $this->spk_produksi_id)->where('urutan', '<', $this->urutan)
-            ->where('wajib_qc', true)->orderByDesc('urutan')->first();
-        $limit = $previous?->qty_lolos_qc ?? $this->target_qty;
-
-        return max(0, $limit - $this->progresProduksi()->sum('qty_selesai'));
+        return max(0, $this->batasPekerjaan() - $this->progresProduksi->sum('qty_selesai'));
     }
 
     public function siapQc(User $operator): int
     {
         $done = $this->progresProduksi()->where('operator_id', $operator->id)->sum('qty_selesai');
-        $submitted = $this->pengajuanQc()->where('jenis_pengajuan','awal')->where('diajukan_oleh', $operator->id)->sum('qty_diajukan');
+        $submitted = $this->pengajuanQc()->where('jenis_pengajuan', 'awal')->where('diajukan_oleh', $operator->id)->sum('qty_diajukan');
 
         return max(0, $done - $submitted);
     }

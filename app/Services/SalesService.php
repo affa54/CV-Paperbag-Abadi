@@ -39,11 +39,13 @@ class SalesService
         protected PricingService $pricingService,
     ) {}
 
-    private function deliveryAddress(array $data): ?int
+    /** @return array{kontak_snapshot: array, tujuan_snapshot: ?array, alamat_pelanggan_id: ?int} */
+    private function deliveryAddress(array $data): array
     {
         $customer = Pelanggan::where('is_active', true)->lockForUpdate()->findOrFail($data['pelanggan_id']);
+        $snapshot = ['kontak_snapshot' => $customer->only(['nama', 'no_telepon']), 'tujuan_snapshot' => null, 'alamat_pelanggan_id' => null];
         if ($data['metode_penyerahan'] !== 'dikirim') {
-            return null;
+            return $snapshot;
         }
 
         $saved = null;
@@ -55,53 +57,63 @@ class SalesService
         }
 
         $address = trim($data['alamat_pengiriman'] ?? '');
-        if ($address === '') {
-            return $saved?->id;
+        if ($saved && $address === '') {
+            $address = $saved->tujuan();
         }
-
         $recipient = $data['nama_penerima'] ?? $saved?->nama_penerima ?? $customer->nama;
         $phone = $data['telepon_penerima'] ?? $saved?->no_telepon ?? $customer->no_telepon;
-        if ($saved && in_array($address, [$saved->tujuan(), $saved->alamat_lengkap], true) && $saved->nama_penerima === $recipient && $saved->no_telepon === $phone) {
-            return $saved->id;
+        if ($saved && in_array($address, ['', $saved->tujuan(), $saved->alamat_lengkap], true) && $saved->nama_penerima === $recipient && $saved->no_telepon === $phone) {
+            $snapshot['alamat_pelanggan_id'] = $saved->id;
+            $snapshot['tujuan_snapshot'] = $saved->only(['nama_penerima', 'no_telepon', 'alamat_lengkap', 'kota', 'kode_pos']);
+        } elseif ($address !== '') {
+            $snapshot['tujuan_snapshot'] = ['alamat_lengkap' => $address, 'nama_penerima' => $recipient, 'no_telepon' => $phone];
+            if ($data['simpan_alamat'] ?? true) {
+                $snapshot['alamat_pelanggan_id'] = $customer->alamat()->firstOrCreate($snapshot['tujuan_snapshot'], [
+                    'label_alamat' => 'Pengiriman',
+                    'is_default' => false,
+                ])->id;
+            }
         }
 
-        return $customer->alamat()->firstOrCreate([
-            'alamat_lengkap' => $address,
-            'nama_penerima' => $recipient,
-            'no_telepon' => $phone,
-        ], [
-            'label_alamat' => 'Pengiriman',
-            'is_default' => false,
-        ])->id;
+        return $snapshot;
     }
 
     /**
-     * Membuat transaksi penjualan Ready Stock (draf atau langsung disahkan).
+     * Menyimpan pesanan Ready Stock dan mengesahkannya bila diminta.
      */
-    public function createReadyStock(array $data, bool $sahkan, User $actor): Penjualan
+    public function createReadyStock(array $data, bool $sahkan, User $actor, ?Penjualan $draft = null): Penjualan
     {
-        return DB::transaction(function () use ($data, $sahkan, $actor) {
-            $addressId = $this->deliveryAddress($data);
+        return DB::transaction(function () use ($data, $sahkan, $actor, $draft) {
+            $penjualan = $draft ? Penjualan::query()->lockForUpdate()->findOrFail($draft->id) : new Penjualan;
+            if ($draft && (! $penjualan->canEditReadyDraft() || $penjualan->readyDraftVersion() !== ($data['versi_draf'] ?? null))) {
+                throw new RuntimeException('Draf berubah atau sudah diproses. Muat ulang rincian pesanan.');
+            }
 
-            $nomor = DocumentNumberGenerator::next('penjualan', 'nomor_penjualan', 'PJL');
-
-            $penjualan = Penjualan::create([
-                'nomor_penjualan' => $nomor,
+            $destination = $this->deliveryAddress($data);
+            $before = $draft ? ['total' => $penjualan->total_harga, 'items' => $penjualan->detailPenjualan->map->only(['produk_id', 'jumlah_pcs'])->all()] : null;
+            $penjualan->fill([
+                'nomor_penjualan' => $penjualan->nomor_penjualan ?? DocumentNumberGenerator::next('penjualan', 'nomor_penjualan', 'PJL'),
                 'pelanggan_id' => $data['pelanggan_id'],
-                'alamat_pelanggan_id' => $addressId,
+                ...$destination,
                 'jenis_penjualan' => 'ready_stock',
                 'sumber_pelayanan' => $data['sumber_pelayanan'],
                 'metode_penyerahan' => $data['metode_penyerahan'],
                 'tanggal_transaksi' => $data['tanggal_transaksi'] ?? now()->toDateString(),
-                'jadwal_pengiriman' => $data['jadwal_pengiriman'] ?? null,
+                'tanggal_diminta' => $data['jadwal_pengiriman'] ?? null,
+                'jadwal_pengiriman' => null,
+                'form_id' => $draft ? $penjualan->form_id : ($data['form_id'] ?? null),
                 'status' => StatusPenjualan::DRAF,
                 'subtotal' => 0,
                 'biaya_tambahan' => (float) ($data['biaya_tambahan'] ?? 0),
                 'diskon' => (float) ($data['diskon'] ?? 0),
                 'total_harga' => 0,
                 'catatan' => $data['catatan'] ?? null,
-                'dibuat_oleh' => $actor->id,
-            ]);
+                'dibuat_oleh' => $penjualan->dibuat_oleh ?? $actor->id,
+            ])->save();
+            if ($draft) {
+                $penjualan->detailPenjualan()->delete();
+                $penjualan->unsetRelation('detailPenjualan');
+            }
 
             $subtotal = 0.0;
             foreach ($data['items'] as $row) {
@@ -131,8 +143,10 @@ class SalesService
                 'total_harga' => $total,
             ]);
 
-            StatusHistoryLogger::record($penjualan, $penjualan->nomor_penjualan, null, StatusPenjualan::DRAF->value, 'Transaksi Ready Stock dibuat sebagai draf.', $actor);
-            AuditLogger::record('create_penjualan_ready_stock', $actor, $penjualan, $penjualan->nomor_penjualan, null, ['total' => $total]);
+            if (! $draft) {
+                StatusHistoryLogger::record($penjualan, $penjualan->nomor_penjualan, null, StatusPenjualan::DRAF->value, 'Transaksi Ready Stock dibuat sebagai draf.', $actor);
+            }
+            AuditLogger::record($draft ? 'update_penjualan_ready_stock' : 'create_penjualan_ready_stock', $actor, $penjualan, $penjualan->nomor_penjualan, $before, ['total' => $total]);
 
             if ($sahkan) {
                 return $this->sahkanReadyStock($penjualan, $actor);
@@ -162,11 +176,11 @@ class SalesService
             if ($locked->detailPenjualan->isEmpty()) {
                 throw new RuntimeException('Transaksi tidak memiliki item produk.');
             }
-
+            PaymentTerms::enforce($locked);
             foreach ($locked->detailPenjualan as $detail) {
                 if (! $detail->produk?->is_active || $detail->produk->jenis_produk !== 'ready_stock' ||
                     $this->pricingService->resolveReadyStockPrice($detail->produk_id, $detail->jumlah_pcs)->id !== $detail->harga_produk_id) {
-                    throw new RuntimeException('Produk atau harga draf berubah. Buat ulang draf untuk memeriksa harga terbaru.');
+                    throw new RuntimeException('Produk atau harga draf berubah. Periksa kembali produk dan harga pada draf.');
                 }
                 $this->stockService->allocateReadyStock($locked, $detail, $detail->jumlah_pcs, $actor);
                 $detail->update([
@@ -234,7 +248,7 @@ class SalesService
     public function createCustomOrder(array $data, ?UploadedFile $designFile, User $actor): Penjualan
     {
         return DB::transaction(function () use ($data, $designFile, $actor) {
-            $addressId = $this->deliveryAddress($data);
+            $destination = $this->deliveryAddress($data);
             if (isset($data['produk_id'])) {
                 Produk::where('is_active', true)->where('jenis_produk', 'custom_template')->findOrFail($data['produk_id']);
             }
@@ -247,19 +261,18 @@ class SalesService
                 bahanBakuId: $data['bahan_baku_id'] ?? null,
             );
 
-            $hargaKesepakatan = isset($data['harga_kesepakatan_total']) && (float) $data['harga_kesepakatan_total'] > 0
-                ? (float) $data['harga_kesepakatan_total']
-                : (float) $calc['harga_kalkulasi_total'];
+            $hargaKesepakatan = (float) $calc['harga_kalkulasi_total'];
 
             $penjualan = Penjualan::create([
                 'nomor_penjualan' => DocumentNumberGenerator::next('penjualan', 'nomor_penjualan', 'PJL'),
                 'pelanggan_id' => $data['pelanggan_id'],
-                'alamat_pelanggan_id' => $addressId,
+                ...$destination,
                 'jenis_penjualan' => 'custom',
                 'sumber_pelayanan' => $data['sumber_pelayanan'],
                 'metode_penyerahan' => $data['metode_penyerahan'],
                 'tanggal_transaksi' => $data['tanggal_transaksi'] ?? now()->toDateString(),
-                'jadwal_pengiriman' => $data['target_selesai'] ?? null,
+                'tanggal_diminta' => $data['jadwal_pengiriman'] ?? null,
+                'form_id' => $data['form_id'] ?? null,
                 'status' => StatusPenjualan::MENUNGGU_PERSETUJUAN_PELANGGAN,
                 'subtotal' => $hargaKesepakatan,
                 'biaya_tambahan' => 0,
@@ -307,7 +320,7 @@ class SalesService
                 'total_biaya_opsi' => $calc['total_biaya_opsi'],
                 'harga_kalkulasi_total' => $calc['harga_kalkulasi_total'],
                 'harga_kesepakatan_total' => $hargaKesepakatan,
-                'memengaruhi_produksi' => true,
+                'memengaruhi_produksi' => false,
                 'status' => 'menunggu_persetujuan',
                 'is_aktif' => true,
                 'dibuat_oleh' => $actor->id,
@@ -342,10 +355,13 @@ class SalesService
     public function uploadDesain(RevisiCustom $revisi, UploadedFile $file, ?string $catatan, User $actor): DesainCustom
     {
         return DB::transaction(function () use ($revisi, $file, $catatan, $actor) {
-            $this->lockCustomDraft($revisi->detailPenjualan->penjualan);
+            $sale = $this->lockCustomDraft($revisi->detailPenjualan->penjualan, true);
             $revisi->refresh();
-            if (! $revisi->is_aktif) {
+            if ($sale->disahkan_at ? ! $this->isProposal($revisi) : ! $revisi->is_aktif) {
                 throw new RuntimeException('Versi spesifikasi sudah berubah.');
+            }
+            if ($revisi->status === 'disetujui') {
+                $this->issueOffer($sale, $revisi, $actor);
             }
             $revisi->update(['status' => 'menunggu_persetujuan']);
             $nextVer = ((int) $revisi->desainCustom()->max('versi_desain')) + 1;
@@ -370,10 +386,18 @@ class SalesService
     public function createRevision(DetailPenjualan $detail, array $data, User $actor): RevisiCustom
     {
         return DB::transaction(function () use ($detail, $data, $actor) {
-            $penjualan = $this->lockCustomDraft($detail->penjualan);
+            $penjualan = $this->lockCustomDraft($detail->penjualan, true);
+            $proposal = (bool) $penjualan->disahkan_at;
             $latest = $detail->revisiAktif()->firstOrFail();
 
-            RevisiCustom::query()->where('detail_penjualan_id', $detail->id)->update(['is_aktif' => false]);
+            if ($proposal) {
+                if (blank($data['catatan_khusus'] ?? null) || ! (($data['bukti_perubahan'] ?? null) instanceof UploadedFile)
+                    || $detail->revisiCustom()->where('memengaruhi_produksi', true)->whereNotNull('bukti_perubahan_path')->where('is_aktif', false)->whereIn('status', ['menunggu_persetujuan', 'disetujui'])->exists()) {
+                    throw new RuntimeException('Isi alasan dan bukti perubahan. Selesaikan dahulu usulan sebelumnya.');
+                }
+            } else {
+                $latest->update(['is_aktif' => false]);
+            }
 
             $qty = (int) ($data['jumlah_pcs'] ?? $latest->jumlah_pcs);
             $opsiIds = $data['opsi_ids'] ?? $latest->detailBiayaCustom()->pluck('opsi_custom_id')->all();
@@ -384,9 +408,7 @@ class SalesService
                 bahanBakuId: $data['bahan_baku_id'] ?? $latest->bahan_baku_id,
             );
 
-            $hargaKesepakatan = isset($data['harga_kesepakatan_total']) && (float) $data['harga_kesepakatan_total'] > 0
-                ? (float) $data['harga_kesepakatan_total']
-                : (float) $calc['harga_kalkulasi_total'];
+            $hargaKesepakatan = (float) $calc['harga_kalkulasi_total'];
 
             $nextVer = ((int) $detail->revisiCustom()->max('versi')) + 1;
             if ($hargaKesepakatan < $penjualan->pembayaran()->where('status_verifikasi', '!=', 'ditolak')->sum('nominal')) {
@@ -414,9 +436,10 @@ class SalesService
                 'total_biaya_opsi' => $calc['total_biaya_opsi'],
                 'harga_kalkulasi_total' => $calc['harga_kalkulasi_total'],
                 'harga_kesepakatan_total' => $hargaKesepakatan,
-                'memengaruhi_produksi' => false,
+                'memengaruhi_produksi' => $proposal,
+                'bukti_perubahan_path' => isset($data['bukti_perubahan']) ? PrivateFile::store($data['bukti_perubahan'], 'perubahan') : null,
                 'status' => 'menunggu_persetujuan',
-                'is_aktif' => true,
+                'is_aktif' => ! $proposal,
                 'dibuat_oleh' => $actor->id,
             ]);
 
@@ -424,20 +447,9 @@ class SalesService
                 DetailBiayaCustom::create($biaya + ['revisi_custom_id' => $revisi->id]);
             }
 
-            $detail->update([
-                'harga_dasar_custom_id' => $calc['harga_dasar_custom_id'],
-                'nama_item_snapshot' => $revisi->jenis_produk,
-                'ukuran_snapshot' => "{$revisi->panjang_cm} x {$revisi->lebar_cm} x {$revisi->tinggi_cm} cm",
-                'bahan_snapshot' => $revisi->spesifikasi_bahan,
-                'jumlah_pcs' => $qty,
-                'harga_satuan_snapshot' => round($hargaKesepakatan / max(1, $qty), 2),
-                'subtotal' => $hargaKesepakatan,
-            ]);
-
-            $penjualan->update([
-                'subtotal' => $hargaKesepakatan,
-                'total_harga' => $hargaKesepakatan,
-            ]);
+            if (! $proposal) {
+                $this->applyRevision($revisi, $penjualan, $calc['harga_dasar_custom_id']);
+            }
 
             $this->issueOffer($penjualan, $revisi, $actor);
 
@@ -451,16 +463,21 @@ class SalesService
     {
         return DB::transaction(function () use ($penjualan, $data, $buktiFile, $actor) {
 
-            $penjualan = $this->lockCustomDraft($penjualan);
+            $penjualan = $this->lockCustomDraft($penjualan, true);
             $detail = $penjualan->detailPenjualan()->firstOrFail();
-            $revisi = $detail->revisiAktif()->firstOrFail();
+            $revisi = $penjualan->disahkan_at
+                ? $detail->revisiCustom()->where('memengaruhi_produksi', true)->whereNotNull('bukti_perubahan_path')->where('is_aktif', false)->where('status', 'menunggu_persetujuan')->latest('versi')->firstOrFail()
+                : $detail->revisiAktif()->firstOrFail();
             $desain = $revisi->desainCustom()->latest('versi_desain')->first();
             $penawaran = $penjualan->penawaranHarga()->where('revisi_custom_id', $revisi->id)->latest('id')->firstOrFail();
 
             if (! $desain || $desain->id !== (int) ($data['desain_custom_id'] ?? 0) ||
-                ! PrivateFile::disk($desain->file_path) || ! $buktiFile ||
+                ! PrivateFile::disk($desain->file_path) || ! $buktiFile || ! (($data['bukti_harga'] ?? null) instanceof UploadedFile) ||
                 $penawaran->id !== (int) ($data['penawaran_harga_id'] ?? 0) || $revisi->desainSah()) {
                 throw new RuntimeException('Periksa versi desain, penawaran dan bukti persetujuan. Muat ulang halaman bila versi berubah.');
+            }
+            if (Carbon::parse($data['disetujui_pada'])->lt($penawaran->tanggal_penawaran) || Carbon::parse($data['disetujui_pada'])->isFuture()) {
+                throw new RuntimeException('Tanggal persetujuan harus berada dalam masa penawaran.');
             }
             if ($penawaran->berlaku_sampai && $penawaran->berlaku_sampai->endOfDay()->lt(Carbon::parse($data['disetujui_pada']))) {
                 throw new RuntimeException('Penawaran sudah berakhir. Buat revisi penawaran baru.');
@@ -481,10 +498,16 @@ class SalesService
 
             $desain->update(['status_desain' => 'disetujui']);
             $revisi->update(['status' => 'disetujui']);
-            if ($penawaran) {
-                $penawaran->update(['status' => 'disetujui']);
+            $penawaran->update(['status' => 'disetujui', 'bukti_harga_path' => PrivateFile::store($data['bukti_harga'], 'persetujuan_harga')]);
+            if ($penjualan->disahkan_at) {
+                $request = $revisi->permintaanProduksi()->create([
+                    'nomor_permintaan' => DocumentNumberGenerator::next('permintaan_produksi', 'nomor_permintaan', 'REQ'),
+                    'detail_penjualan_id' => $detail->id, 'jumlah_target' => $revisi->jumlah_pcs,
+                    'target_selesai' => $revisi->target_selesai, 'status' => 'menunggu_validasi',
+                    'catatan_penjualan' => $revisi->catatan_khusus, 'diajukan_oleh' => $actor->id,
+                ]);
+                CrossDivisionAlert::dispatch([RoleCode::KEPALA_PRODUKSI], 'Usulan revisi Custom', $request->nomor_permintaan.' menunggu keputusan.', route('produksi.permintaan.index'), $request->nomor_permintaan);
             }
-
             StatusHistoryLogger::record($penjualan, $penjualan->nomor_penjualan, $penjualan->status->value, $penjualan->status->value, 'Persetujuan desain & penawaran oleh pelanggan dicatat.', $actor);
             AuditLogger::record('persetujuan_pelanggan', $actor, $penjualan, $penjualan->nomor_penjualan);
 
@@ -522,6 +545,19 @@ class SalesService
             if ($revisi->permintaanProduksi()->exists()) {
                 throw new RuntimeException('Versi ini sudah diajukan ke Produksi. Buat revisi baru setelah pengembalian.');
             }
+
+            $offer = $revisi->persetujuanTerakhir->penawaranHarga;
+            if (! PrivateFile::disk($offer->bukti_harga_path)) {
+                throw new RuntimeException('Bukti persetujuan harga versi ini belum tersedia.');
+            }
+            $price = $this->pricingService->calculateCustomPrice($revisi->jumlah_pcs, $revisi->detailBiayaCustom->pluck('opsi_custom_id')->all(), $detail->produk_id, $revisi->bahan_baku_id);
+            if ($price['harga_dasar_custom_id'] !== $detail->harga_dasar_custom_id ||
+                round($price['harga_kalkulasi_total'], 2) !== (float) $locked->total_harga ||
+                $locked->total_harga !== $offer->total_penawaran ||
+                collect($price['breakdown'])->pluck('tarif_custom_id')->sort()->values()->all() !== $revisi->detailBiayaCustom->pluck('tarif_custom_id')->sort()->values()->all()) {
+                throw new RuntimeException('Tarif atau total berubah. Buat revisi dan minta persetujuan untuk harga terbaru.');
+            }
+            PaymentTerms::enforce($locked);
 
             $permintaan = PermintaanProduksi::create([
                 'nomor_permintaan' => DocumentNumberGenerator::next('permintaan_produksi', 'nomor_permintaan', 'REQ'),
@@ -633,7 +669,7 @@ class SalesService
                 'status_verifikasi' => $statusVerifikasi,
                 'diverifikasi_oleh' => $actor->id,
                 'diverifikasi_at' => now(),
-                'catatan' => $catatan ?: $locked->catatan,
+                'catatan' => $catatan ? trim($locked->catatan."\nPemeriksa · ".$catatan) : $locked->catatan,
             ]);
 
             AuditLogger::record('verifikasi_pembayaran', $actor, $locked, $locked->nomor_pembayaran, ['status_verifikasi' => 'menunggu_verifikasi'], ['status_verifikasi' => $statusVerifikasi]);
@@ -646,7 +682,9 @@ class SalesService
     {
         return DB::transaction(function () use ($penjualan, $alasan, $actor) {
             $locked = Penjualan::query()->with(['alokasiStok', 'penyiapanBarang', 'pengeluaranBarang'])->whereKey($penjualan->id)->lockForUpdate()->firstOrFail();
-
+            if ($locked->jenis_penjualan === 'custom' && $locked->disahkan_at) {
+                throw new RuntimeException('Pesanan Custom yang telah disahkan perlu ditinjau bersama Produksi.');
+            }
             if ($locked->status === StatusPenjualan::MENUNGGU_PEMBATALAN || $locked->status === StatusPenjualan::DIBATALKAN || $locked->status === StatusPenjualan::SELESAI) {
                 throw new RuntimeException('Transaksi yang sudah selesai atau dibatalkan tidak dapat diajukan pembatalan.');
             }
@@ -710,6 +748,7 @@ class SalesService
     public function confirmCancellation(PembatalanPenjualan $pembatalan, bool $approve, ?string $catatan, User $actor): PembatalanPenjualan
     {
         return DB::transaction(function () use ($pembatalan, $approve, $catatan, $actor) {
+            abort_unless($actor->hasRole(RoleCode::KEPALA_GUDANG), 403);
             $locked = PembatalanPenjualan::query()->with('penjualan.alokasiStok', 'penjualan.penyiapanBarang')->whereKey($pembatalan->id)->lockForUpdate()->firstOrFail();
 
             if ($locked->status !== 'menunggu_konfirmasi') {
@@ -769,6 +808,23 @@ class SalesService
         });
     }
 
+    public function confirmSchedule(Penjualan $sale, string $date, User $actor): void
+    {
+        DB::transaction(function () use ($sale, $date, $actor): void {
+            $locked = Penjualan::query()->lockForUpdate()->findOrFail($sale->id);
+            if (! $locked->canIssueReceipt() || $locked->pengeluaranBarang()->exists() || $locked->tanggal_disepakati) {
+                throw new RuntimeException('Jadwal hanya dapat dikonfirmasi sekali setelah pesanan sah dan sebelum barang keluar.');
+            }
+            $target = $locked->detailPenjualan()->first()?->revisiAktif?->target_selesai;
+            if (Carbon::parse($date)->lt($locked->tanggal_transaksi) || ($target && Carbon::parse($date)->lt($target))) {
+                throw new RuntimeException('Tanggal penyerahan mendahului transaksi atau target produksi.');
+            }
+
+            $locked->update(['tanggal_disepakati' => $date]);
+            AuditLogger::record('konfirmasi_jadwal_penyerahan', $actor, $locked, $locked->nomor_penjualan, null, ['tanggal_disepakati' => $date]);
+        });
+    }
+
     public function updateDelivery(Pengiriman $pengiriman, array $data, User $actor): Pengiriman
     {
         return DB::transaction(function () use ($pengiriman, $data, $actor) {
@@ -778,6 +834,10 @@ class SalesService
                 throw new RuntimeException('Barang belum dikeluarkan oleh Gudang (Surat Jalan belum terbit).');
             }
 
+            if ($data['metode_penyerahan'] !== $locked->penjualan->metode_penyerahan ||
+                Carbon::parse($data['tanggal_kirim'])->lt($locked->pengeluaranBarang->tanggal_keluar) || Carbon::parse($data['tanggal_kirim'])->isFuture()) {
+                throw new RuntimeException('Periksa metode penyerahan dan tanggal barang keluar.');
+            }
             $newStatus = $data['metode_penyerahan'] === 'ambil_sendiri' ? 'siap_diambil' : 'dalam_pengiriman';
 
             $locked->update([
@@ -812,7 +872,14 @@ class SalesService
                 throw new RuntimeException('Penerimaan pelanggan sudah tercatat sebelumnya.');
             }
 
-            $buktiPath = $buktiFile ? PrivateFile::store($buktiFile, 'bukti_penerimaan') : null;
+            if (! $buktiFile || blank($data['nama_penerima'] ?? null) || empty($data['tanggal_diterima'])
+                || Carbon::parse($data['tanggal_diterima'])->lt($locked->tanggal_kirim)
+                || Carbon::parse($data['tanggal_diterima'])->isFuture()) {
+                throw new RuntimeException('Isi nama, bukti dan waktu penerimaan sejak barang keluar hingga saat ini.');
+            }
+            $sale = Penjualan::lockForUpdate()->findOrFail($locked->penjualan_id);
+            PaymentTerms::enforce($sale, true);
+            $buktiPath = PrivateFile::store($buktiFile, 'bukti_penerimaan');
 
             $locked->update([
                 'status' => 'diterima_pelanggan',
@@ -840,9 +907,69 @@ class SalesService
         }
     }
 
-    private function lockCustomDraft(Penjualan $sale): Penjualan
+    private function applyRevision(RevisiCustom $revisi, Penjualan $penjualan, int $baseId): void
+    {
+        $detail = $revisi->detailPenjualan;
+        $qty = $revisi->jumlah_pcs;
+        $hargaKesepakatan = $revisi->harga_kesepakatan_total;
+        $detail->update([
+            'harga_dasar_custom_id' => $baseId,
+            'nama_item_snapshot' => $revisi->jenis_produk,
+            'ukuran_snapshot' => "{$revisi->panjang_cm} x {$revisi->lebar_cm} x {$revisi->tinggi_cm} cm",
+            'bahan_snapshot' => $revisi->spesifikasi_bahan,
+            'jumlah_pcs' => $qty,
+            'harga_satuan_snapshot' => round($hargaKesepakatan / max(1, $qty), 2),
+            'subtotal' => $hargaKesepakatan,
+        ]);
+
+        $penjualan->update([
+            'subtotal' => $hargaKesepakatan,
+            'total_harga' => $hargaKesepakatan,
+        ]);
+    }
+
+    public function decideRevision(PermintaanProduksi $request, bool $approve, User $actor): void
+    {
+        abort_unless($actor->hasRole(RoleCode::KEPALA_PRODUKSI), 403);
+        $detail = $request->detailPenjualan;
+        $sale = $this->lockCustomDraft($detail->penjualan, true);
+        $candidate = $request->revisiCustom;
+        if (! $sale->disahkan_at || $candidate->is_aktif || $candidate->detail_penjualan_id !== $detail->id || $candidate->status !== 'disetujui') {
+            throw new RuntimeException('Usulan revisi ini sudah berubah.');
+        }
+        if (! $approve) {
+            $candidate->update(['status' => 'ditolak']);
+
+            return;
+        }
+        $price = $this->pricingService->calculateCustomPrice($candidate->jumlah_pcs, $candidate->detailBiayaCustom->pluck('opsi_custom_id')->all(), $detail->produk_id, $candidate->bahan_baku_id);
+        if (! $candidate->desainSah(true) || ! PrivateFile::disk($candidate->bukti_perubahan_path)
+            || ! PrivateFile::disk($candidate->persetujuanTerakhir->penawaranHarga->bukti_harga_path)
+            || round($price['harga_kalkulasi_total'], 2) !== (float) $candidate->harga_kesepakatan_total ||
+            $candidate->harga_kesepakatan_total < $sale->pembayaran()->where('status_verifikasi', '!=', 'ditolak')->sum('nominal')) {
+            throw new RuntimeException('Periksa bukti, pembayaran dan tarif usulan terbaru.');
+        }
+        $old = $detail->revisiAktif()->firstOrFail();
+        $old->update(['is_aktif' => false, 'status' => 'digantikan']);
+        $old->permintaanProduksi()->whereIn('status', ['menunggu_validasi', 'disetujui'])->update(['status' => 'digantikan']);
+        $candidate->update(['is_aktif' => true]);
+        $this->applyRevision($candidate, $sale, $price['harga_dasar_custom_id']);
+        PaymentTerms::enforce($sale);
+        StatusHistoryLogger::record($sale, $sale->nomor_penjualan, $sale->status->value, $sale->status->value, 'Revisi v'.$candidate->versi.' disetujui oleh Kepala Produksi.', $actor);
+    }
+
+    private function isProposal(RevisiCustom $revision): bool
+    {
+        return ! $revision->is_aktif && $revision->bukti_perubahan_path && $revision->memengaruhi_produksi && $revision->status === 'menunggu_persetujuan';
+    }
+
+    private function lockCustomDraft(Penjualan $sale, bool $allowProposal = false): Penjualan
     {
         $sale = Penjualan::lockForUpdate()->findOrFail($sale->id);
+        if ($allowProposal && $sale->jenis_penjualan === 'custom' && $sale->status === StatusPenjualan::DISAHKAN &&
+            ! $sale->detailPenjualan()->whereHas('permintaanProduksi.spkProduksi')->exists()) {
+            return $sale;
+        }
         if ($sale->jenis_penjualan !== 'custom' || $sale->disahkan_at ||
             ! in_array($sale->status, [StatusPenjualan::DRAF, StatusPenjualan::MENUNGGU_PERSETUJUAN_PELANGGAN], true)) {
             throw new RuntimeException('Perubahan desain hanya tersedia untuk pesanan Custom sebelum pengesahan.');

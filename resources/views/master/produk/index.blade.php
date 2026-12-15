@@ -13,7 +13,7 @@
         <label class="flex-1 min-w-48 relative">
             <span class="sr-only">Cari produk</span>
             <i data-lucide="search" class="size-4 absolute top-3.5 left-3.5 text-muted"></i>
-            <input type="search" name="q" value="{{ $search }}" placeholder="Cari nama, kode, bahan atau warna"
+            <input type="search" name="q" value="{{ $search }}" placeholder="Cari nama, kode, ukuran, bahan atau warna"
                 class="bg-white border border-line text-sm rounded-lg w-full pl-10 pr-3 h-11">
         </label>
         <select name="jenis" class="bg-white rounded-lg border border-line h-11 text-sm px-3" aria-label="Jenis produk">
@@ -21,8 +21,9 @@
             <option value="ready_stock" @selected($jenis === 'ready_stock')>Ready Stock</option>
             <option value="custom_template" @selected($jenis === 'custom_template')>Custom</option>
         </select>
+        <label class="flex gap-2 text-sm items-center"><input type="checkbox" name="tersedia" value="1" @checked(request()->boolean('tersedia'))> Stok tersedia</label>
         <x-ui.button type="submit" variant="secondary">Cari</x-ui.button>
-        @if($search !== '' || $jenis !== '')
+        @if($search !== '' || $jenis !== '' || request()->boolean('tersedia'))
             <a class="text-sm underline" href="{{ route('master.produk.index') }}">Reset</a>
         @endif
     </form>
@@ -32,9 +33,11 @@
         @csrf
         <input type="hidden" name="q" value="{{ $search }}">
         <input type="hidden" name="jenis" value="{{ $jenis }}">
+        <input type="hidden" name="tersedia" value="{{ (int) request()->boolean('tersedia') }}">
         <div class="flex items-center justify-between flex-wrap gap-2 text-sm">
             <strong>{{ $produk->total() }} produk</strong>
             @if($produk->isNotEmpty())
+                <button type="submit" class="text-sm font-semibold underline" name="preview" value="1" formtarget="_blank">Pratinjau PDF</button>
                 <span class="text-slate-600 text-xs" x-show="!selected.length">PDF memuat semua produk aktif dalam hasil pencarian atau hanya yang dicentang.</span>
                 <button x-cloak type="button" class="font-semibold underline underline-offset-4" x-show="selected.length"
                     x-on:click="selected = []" x-text="selected.length + ' dipilih untuk PDF · Hapus pilihan'"></button>

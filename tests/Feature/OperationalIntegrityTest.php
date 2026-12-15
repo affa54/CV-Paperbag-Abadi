@@ -14,6 +14,7 @@ use App\Models\PurchaseOrder;
 use App\Models\TahapProduksi;
 use App\Models\User;
 use App\Models\UsulanHarga;
+use App\Services\HandoverService;
 use App\Services\PricingService;
 use App\Services\ProcurementService;
 use App\Services\QcService;
@@ -22,6 +23,7 @@ use App\Services\SalesService;
 use App\Services\SpkService;
 use App\Services\StockService;
 use App\Services\WarehouseService;
+use Database\Seeders\ExpoScenarioSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -91,7 +93,13 @@ class OperationalIntegrityTest extends TestCase
         $this->get($file)->assertForbidden();
         $verify = route('penjualan.pembayaran.verify', $payment);
         $this->actingAs($this->user('pimpinan'))->post($verify, ['status_verifikasi' => 'tervalidasi'])->assertForbidden();
-        $this->actingAs($this->user('asisten'))->post($verify, ['status_verifikasi' => 'tervalidasi'])->assertSessionHas('status');
+        $assistant = $this->user('asisten');
+        $this->actingAs($assistant)->get($file)->assertOk();
+        $this->get(route('penjualan.show', $sale))->assertOk()->assertSee($payment->nomor_pembayaran)->assertSee('Sisa tagihan');
+        $this->post($verify, ['status_verifikasi' => 'tervalidasi', 'catatan' => 'Mutasi cocok'])->assertSessionHas('status');
+        $this->assertSame($assistant->id, $payment->refresh()->diverifikasi_oleh);
+        $this->get(route('penjualan.show', $sale))->assertOk()->assertSee('Mutasi cocok')->assertSee($assistant->name)
+            ->assertSee($payment->diverifikasi_at->format('d/m/Y H:i'));
         $this->assertSame((float) $sale->total_harga, $sale->fresh()->verifiedTotal());
         $this->assertStringStartsWith('%PDF-', $this->get($url)->assertOk()->getContent());
         $this->post($verify, ['status_verifikasi' => 'ditolak'])->assertSessionHas('error');
@@ -110,6 +118,7 @@ class OperationalIntegrityTest extends TestCase
         $this->actingAs($admin)->post($url, $params)->assertSessionHasErrors('bukti_file');
         $this->get(route('penjualan.show', $order))->assertOk()->assertSee('v1.png');
         $params['bukti_file'] = UploadedFile::fake()->image('ttd.png');
+        $params['bukti_harga'] = UploadedFile::fake()->image('harga.png');
         $this->post($url, $params)->assertSessionHas('status');
         $sales->uploadDesain($revision, UploadedFile::fake()->image('v2.png'), null, $admin);
         $this->post($url, $params)->assertSessionHas('error');
@@ -133,9 +142,16 @@ class OperationalIntegrityTest extends TestCase
         app(SpkService::class)->assignOperators($stage, [$operator->id], null, $head);
         $this->post(route('produksi.operator.progres', $stage), [
             'waktu_mulai' => now()->subHour()->toDateTimeString(), 'qty_dikerjakan' => 850, 'qty_selesai' => 850,
+        ])->assertSessionHas('error');
+        ExpoScenarioSeeder::supply($spk, $head, $operator, $this->user('petugas.gudang'));
+        $this->post(route('produksi.operator.progres', $stage), [
+            'waktu_mulai' => now()->subHour()->toDateTimeString(), 'qty_dikerjakan' => 850, 'qty_selesai' => 850,
         ])->assertSessionHas('status');
         $qc = app(QcService::class);
         $submission = $qc->submitForQc($stage, 850, null, $operator);
+        $this->assertSame($operator->id, $submission->diajukan_oleh);
+        $this->assertNotNull($submission->waktu_pengajuan);
+        $this->assertSame('menunggu_qc', $submission->status->value);
         $this->post(route('produksi.operator.ajukan-qc', $stage), ['qty_diajukan' => 1])->assertSessionHas('error');
         $url = route('qc.inspect.store', $submission);
         $first = ['sisa_sebelum' => 850, 'qty_diperiksa' => 500, 'qty_lolos' => 475, 'qty_gagal' => 25, 'catatan' => 'Cek cetakan', 'instruksi_perbaikan' => 'Perbaiki cetak'];
@@ -143,18 +159,31 @@ class OperationalIntegrityTest extends TestCase
         $cats = KategoriCacat::where('is_active', true)->take(2)->get();
         $first['cacat'] = $cats->map(fn ($cat, $i) => ['kategori_cacat_id' => $cat->id, 'qty_cacat' => $i ? 10 : 15, 'dugaan_penyebab' => 'Proses', 'tindakan_disarankan' => 'rework'])->all();
         $this->post($url, $first)->assertSessionHas('status');
+        $this->travel(1)->days();
         $this->get(route('qc.index', ['spk' => $spk->nomor_spk, 'status' => 'sedang_diperiksa']))->assertOk()->assertSee('350 pcs');
         $this->get(route('qc.show', $submission))->assertOk()->assertSee($cats->first()->nama);
+        $this->travelBack();
         $this->post($url, ['sisa_sebelum' => 350, 'qty_diperiksa' => 351, 'qty_lolos' => 351, 'qty_gagal' => 0])->assertSessionHas('error');
         $this->post($url, ['sisa_sebelum' => 350, 'qty_diperiksa' => 350, 'qty_lolos' => 350, 'qty_gagal' => 0])->assertSessionHas('status');
         $this->assertCount(2, $submission->pemeriksaanQc);
         $this->assertSame(825, $spk->refresh()->jumlah_selesai_baik);
         $failed = $submission->pemeriksaanQc->firstWhere('qty_gagal', 25);
+        $this->assertSame($staff->id, $failed->staf_qc_id);
+        $this->assertNotNull($failed->waktu_mulai);
         $this->assertSame(25, $failed->detailCacat->sum('qty_cacat'));
         $repeat = app(ReworkService::class)->recordAndSubmitReQc($failed->rework()->sole(), ['qty_diperbaiki' => 25, 'tindakan_perbaikan' => 'Cetak ulang'], $operator);
+        $this->post(route('qc.inspect.store', $repeat), ['sisa_sebelum' => 25, 'qty_diperiksa' => 26, 'qty_lolos' => 26, 'qty_gagal' => 0])->assertSessionHas('error');
         $qc->recordInspection($repeat, ['qty_diperiksa' => 25, 'qty_lolos' => 25, 'qty_gagal' => 0], null, $staff);
         $this->assertSame(850, $spk->refresh()->jumlah_selesai_baik);
         $this->assertSame(850, $spk->hasilProduksi->sum('qty_hasil_baik'));
+        $stock = app(StockService::class);
+        $before = $stock->availableForProduk($spk->produk_id);
+        $handover = app(HandoverService::class)->submitHandover($spk, null, $operator);
+        $this->assertSame($before, $stock->availableForProduk($spk->produk_id));
+        app(WarehouseService::class)->confirmProductionHandover($handover, $handover->detailSerahTerima->map(fn ($row) => [
+            'detail_serah_terima_id' => $row->id, 'qty_diterima' => $row->qty_diajukan,
+        ])->all(), null, $this->user('petugas.gudang'));
+        $this->assertSame($before + 850, $stock->availableForProduk($spk->produk_id));
     }
 
     public function test_competing_drafts_and_incomplete_packing_do_not_double_spend_stock(): void
@@ -277,8 +306,11 @@ class OperationalIntegrityTest extends TestCase
         $design = $sales->uploadDesain($revision, UploadedFile::fake()->image('contoh.png'), null, $admin);
         $approval = $sales->recordCustomerApproval($order, [
             'desain_custom_id' => $design->id, 'penawaran_harga_id' => $order->penawaranHarga->first()->id,
+            'bukti_harga' => UploadedFile::fake()->image('harga.png'),
             'kanal_persetujuan' => 'whatsapp', 'disetujui_pada' => now(),
         ], UploadedFile::fake()->image('bukti.png'), $admin);
+        $dp = $sales->recordPayment($order, ['nominal' => $order->total_harga / 2, 'jenis_pembayaran' => 'dp', 'metode_pembayaran' => 'tunai', 'tanggal_bayar' => today()], null, $admin);
+        $sales->verifyPayment($dp, 'tervalidasi', null, $this->user('asisten'));
         $sales->sahkanCustom($order, $admin);
         $request = $detail->permintaanProduksi()->sole();
         app(SpkService::class)->validatePermintaanCustom($request, 'dikembalikan', 'Sesuaikan tinggi', $this->user('kepala.produksi'));

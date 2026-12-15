@@ -117,7 +117,7 @@ Alpine.data('customOrder', (templates, templateId, url) => ({
             options: options.join(', '),
             design: values.desain_file?.name || 'Desain menyusul',
             designNote: values.catatan_desain,
-            price: Number(values.harga_kesepakatan_total),
+
         };
     },
     async estimate() {
@@ -141,7 +141,7 @@ Alpine.data('customOrder', (templates, templateId, url) => ({
     },
     rupiah(value) { return 'Rp ' + Number(value).toLocaleString('id-ID'); },
     get finalPrice() {
-        return this.rupiah(this.summary.price || this.quote?.harga_kalkulasi_total || 0);
+        return this.rupiah(this.quote?.harga_kalkulasi_total || 0);
     },
     optionCost(id) {
         const item = this.quote?.breakdown.find(row => row.opsi_custom_id === id);

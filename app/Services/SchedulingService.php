@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\StatusSpk;
 use App\Models\AlokasiMesin;
+use App\Models\Mesin;
 use App\Models\SpkProduksi;
 use App\Models\SpkTahap;
 use App\Models\User;
@@ -31,8 +32,12 @@ class SchedulingService
             }
             $previousEnd = Carbon::parse($data['rencana_mulai']);
             $end = Carbon::parse($data['rencana_selesai']);
-            $machines = \App\Models\Mesin::whereIn('id', $rows->pluck('mesin_id')->filter())->where('status','aktif')->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $machines = Mesin::whereIn('id', $rows->pluck('mesin_id')->filter())->where('status', 'aktif')->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            if ($spk->rencana_mulai && blank($data['catatan'] ?? null)) {
+                throw new RuntimeException('Catat alasan perubahan jadwal atau prioritas.');
+            }
             $spk->update([
+                'prioritas' => $data['prioritas'] ?? $spk->prioritas,
                 'rencana_mulai' => Carbon::parse($data['rencana_mulai']),
                 'rencana_selesai' => Carbon::parse($data['rencana_selesai']),
                 'jadwal_status' => 'terjadwal',
@@ -103,6 +108,7 @@ class SchedulingService
             return $spk->load('tahapan.alokasiMesin.mesin');
         });
     }
+
     public function checkOperators(SpkTahap $stage, array $ids, ?Carbon $start, ?Carbon $end): void
     {
         if (! $ids) {

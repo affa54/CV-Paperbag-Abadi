@@ -1,6 +1,6 @@
 <x-layouts.app
     title="Pemeriksaan QC {{ $pengajuan->nomor_pengajuan_qc }}"
-    pageTitle="Pemeriksaan {{ $pengajuan->spkTahap?->nama_tahap_snapshot }}"
+    :pageTitle="'QC · '.($pengajuan->spkTahap?->nama_tahap_snapshot ?? 'Pemeriksaan')"
     pageDescription="{{ $pengajuan->spkProduksi?->nomor_spk }} · {{ $pengajuan->nomor_pengajuan_qc }}"
     :breadcrumbs="[['label' => 'Antrean QC', 'url' => route('qc.index')], ['label' => $pengajuan->nomor_pengajuan_qc]]"
 >

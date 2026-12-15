@@ -1,4 +1,4 @@
-@props(['pelanggan'])
+@props(['pelanggan','draft' => null])
 @php
     $contacts = $pelanggan->mapWithKeys(fn ($customer) => [$customer->id => [
         'name' => $customer->nama, 'phone' => $customer->no_telepon,
@@ -7,10 +7,11 @@
             'recipient' => $row->nama_penerima, 'phone' => $row->no_telepon,
         ])->values(),
     ]]);
+    $destination = $draft?->tujuan();
     $delivery = [
-        'customer' => old('pelanggan_id', ''), 'method' => old('metode_penyerahan', 'dikirim'),
-        'savedId' => old('alamat_pelanggan_id', ''), 'address' => old('alamat_pengiriman', ''),
-        'recipient' => old('nama_penerima', ''), 'phone' => old('telepon_penerima', ''),
+        'customer' => old('pelanggan_id', $draft?->pelanggan_id ?? ''), 'method' => old('metode_penyerahan', $draft?->metode_penyerahan ?? 'dikirim'),
+        'savedId' => old('alamat_pelanggan_id', $draft?->alamat_pelanggan_id ?? ''), 'address' => old('alamat_pengiriman', $destination?->tujuan() ?? ''),
+        'recipient' => old('nama_penerima', $destination?->nama_penerima ?? ''), 'phone' => old('telepon_penerima', $destination?->no_telepon ?? ''),
     ];
 @endphp
 <div x-data="orderDelivery(@js($contacts), @js($delivery))"
@@ -21,7 +22,7 @@
             :options="$pelanggan->mapWithKeys(fn ($p) => [$p->id => $p->nama.' · '.$p->no_telepon])->all()"
             placeholder="Pilih pelanggan" required />
         <x-ui.select label="Pesanan masuk melalui" name="sumber_pelayanan" :placeholder="null"
-            :options="['whatsapp' => 'WhatsApp', 'datang_langsung' => 'Datang langsung']" selected="whatsapp" required />
+            :options="['whatsapp' => 'WhatsApp', 'datang_langsung' => 'Datang langsung']" :selected="$draft?->sumber_pelayanan ?? 'whatsapp'" required />
         {{ $slot }}
     </section>
     <section class="p-5 sm:p-6 space-y-4">
@@ -61,7 +62,11 @@
                     x-effect="if (address?.trim()) $el.setCustomValidity('')" :required="method === 'dikirim'" class="block w-full rounded-lg border border-line px-3.5 py-2.5 text-sm"
                     placeholder="Ketik jalan, nomor bangunan, kecamatan, kota dan kode pos"></textarea>
                 @error('alamat_pengiriman') <p class="text-xs text-red-700 mt-1">{{ $message }}</p> @enderror
-                <p class="mt-2 text-xs text-slate-600">Alamat baru akan tersimpan di data pelanggan.</p>
+                <input type="hidden" name="simpan_alamat" value="0">
+            <label class="mt-3 flex items-center gap-2 text-sm">
+                <input type="checkbox" name="simpan_alamat" value="1" @checked(old('simpan_alamat'))>
+                Simpan juga di data pelanggan
+            </label>
             </div>
         </fieldset>
         <p x-show="method === 'ambil_sendiri'" x-cloak class="text-sm text-slate-600">Pelanggan mengambil pesanan langsung di lokasi. Alamat pengiriman tidak diperlukan.</p>

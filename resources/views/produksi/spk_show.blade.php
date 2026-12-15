@@ -7,12 +7,23 @@
 
     <x-slot:primaryAction>
         <x-ui.badge :variant="$spk->status->badgeVariant()">{{ $spk->status->label() }}</x-ui.badge>
-        @if(auth()->user()->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI, \App\Enums\RoleCode::PIMPINAN))
+        @if($spk->diterbitkan_at && auth()->user()->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI, \App\Enums\RoleCode::PIMPINAN))
             <x-ui.button :href="route('produksi.spk.pdf', $spk)" variant="secondary" icon="file-down">Cetak SPK</x-ui.button>
         @endif
+        @if(auth()->user()->can('manage-spk') && $spk->status === \App\Enums\StatusSpk::DRAF)
+            <form method="POST" action="{{ route('produksi.spk.publish',$spk) }}" data-confirm="Terbitkan SPK dengan rute ini?">
+                @csrf
+
+                <x-ui.button type="submit">Terbitkan SPK</x-ui.button>
+            </form>
+        @endif
+
         @if(auth()->user()->can('manage-spk') && $spk->status === \App\Enums\StatusSpk::DISERAHKAN)
             <form method="POST" action="{{ route('produksi.spk.close', $spk) }}" onsubmit="return confirm('Tutup SPK ini sekarang?');">
                 @csrf
+                @if($spk->jumlah_selesai_baik < $spk->jumlah_target)
+                    <x-ui.input label="Alasan dan keputusan kekurangan" name="catatan_penutupan" required />
+                @endif
                 <x-ui.button type="submit" variant="primary" icon="lock">Tutup SPK</x-ui.button>
             </form>
         @endif
@@ -63,6 +74,18 @@
     @if($spk->permintaanProduksi)
         <p class="text-sm">{{ $spk->permintaanProduksi->nomor_permintaan }} · {{ $spk->permintaanProduksi->detailPenjualan->penjualan->nomor_penjualan }} · {{ $spk->permintaanProduksi->detailPenjualan->penjualan->pelanggan->nama }}</p>
     @endif
+    @if($spk->status === \App\Enums\StatusSpk::DRAF)
+        <x-ui.card title="Periksa rute sebelum terbit">
+            <p class="text-sm">Draf ini belum dapat dikerjakan. Periksa target, standar dan instruksi kerja.</p>
+            <ol class="divide-y divide-line mt-3">
+                @foreach($spk->tahapan as $stage)
+                    <li class="py-3 text-sm">{{ $stage->urutan }}. <strong>{{ $stage->nama_tahap_snapshot }}</strong> · {{ $stage->wajib_qc ? 'QC wajib' : 'Tanpa QC' }}
+                        <p>{{ $stage->alasan_tanpa_qc ?? $stage->standar_qc_snapshot }}</p>
+                    </li>
+                @endforeach
+            </ol>
+        </x-ui.card>
+    @else
     <div x-data="{ tab: '{{ $initialTab }}' }" class="space-y-5">
         <div class="section-tabs" role="group" aria-label="Detail produksi">
             <button type="button" @click="tab = 'tahapan'" :aria-pressed="tab === 'tahapan'">Tahap dan operator</button>
@@ -116,6 +139,11 @@
                         <p>{{ $finished }} dari {{ $tahap->target_qty }} pcs selesai dikerjakan</p>
                         <progress class="quantity-track" aria-label="Pengerjaan tahap" value="{{ $finished }}" max="{{ max(1,$tahap->target_qty) }}"></progress>
                         <p class="text-xs text-slate-600">{{ $tahap->wajib_qc ? $tahap->qty_lolos_qc.' pcs lolos QC' : 'Tahap tanpa QC' }}</p>
+                                @if($tahap->jumlah_tenaga_kerja)<p>Rencana tenaga kerja {{ $tahap->jumlah_tenaga_kerja }} orang</p>@endif
+                                @if($tahap->alasan_tanpa_qc)<p>Pengecualian QC · {{ $tahap->alasan_tanpa_qc }}</p>@endif
+                                @if($progress = $tahap->progresProduksi->sortByDesc('updated_at')->first())
+                                    <p class="text-xs">Diperbarui {{ $progress->updated_at->format('d/m/Y H:i') }} · {{ $progress->hambatan }}</p>
+                                @endif
                     </div>
 
                     <div class="pt-3 border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
@@ -126,6 +154,7 @@
                                     @foreach($tahap->penugasanOperator as $pen)
                                         <span class="px-2.5 py-1 rounded-full bg-[#F6F7FB] border border-[#E5E7EB] font-medium text-[#253047]">
                                             {{ $pen->operator?->name }}
+                                            {{ $pen->catatan_tugas }} · {{ $pen->ditugaskan_at?->format('d/m/Y H:i') }}
                                         </span>
                                     @endforeach
                                 </div>
@@ -146,11 +175,11 @@
                     <x-ui.modal name="modal-op-{{ $tahap->id }}" title="Pilih Operator — {{ $tahap->nama_tahap_snapshot }}" maxWidth="md">
                         <form method="POST" action="{{ route('produksi.tahap.assign', $tahap) }}" class="space-y-4">
                             @csrf
-                            <p class="text-xs text-[#6B7280]">Centang satu atau beberapa pegawai yang mengerjakan tahap ini:</p>
+                            <p class="text-sm">Pilih satu penanggung jawab. Isi alasan jika penugasan berubah.</p>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                 @foreach($operators as $op)
                                     <label class="flex items-center gap-3 p-3 rounded-xl border border-[#E5E7EB] hover:border-[#333E5B] cursor-pointer bg-[#F6F7FB]">
-                                        <input type="checkbox" name="operator_ids[]" value="{{ $op->id }}"
+                                        <input type="radio" required name="operator_ids[]" value="{{ $op->id }}"
                                             @checked($tahap->penugasanOperator->contains('operator_id', $op->id))
                                             class="h-4 w-4 rounded border-[#E5E7EB] text-[#333E5B]">
                                         <div class="text-xs">
@@ -191,6 +220,7 @@
                                     <summary>Perhitungan dan ketersediaan</summary>
                                     <p>{{ (float) $db->kebutuhan_per_unit }} {{ $db->satuan?->kode }} per pcs · Toleransi {{ (float) $db->toleransi_persen }}%</p>
                                     <p>Tersedia {{ $available }} · Diminta {{ $lines->sum('qty_diminta') }} · Kekurangan {{ max(0,$db->kebutuhan_total - $lines->sum('qty_diserahkan') - $available) }}</p>
+                                    <p>Dikembalikan {{ $spk->pengembalianBahan->flatMap->detailPengembalian->where('bahan_baku_id',$db->bahan_baku_id)->sum('qty_diterima_aktual') }} · Belum diserahkan {{ max(0,round($db->kebutuhan_total - $lines->sum('qty_diserahkan'),4)) }}</p>
                                 </details>
                                 </div>
 
@@ -220,6 +250,7 @@
             </x-ui.card>
 
             @can('manage-spk')
+                    @if($spk->permintaanBahan->isEmpty() && $spkTerbuka)
                 <x-ui.card title="Atur / Ubah Daftar Bahan (BOM)">
                     <form method="POST" action="{{ route('produksi.spk.bom.store', $spk) }}" class="space-y-3" x-data="{ rows: [{ bahan_baku_id: '', kebutuhan_per_unit: 0.5, toleransi_persen: 5 }] }">
                         @csrf
@@ -251,6 +282,9 @@
                         </div>
                     </form>
                 </x-ui.card>
+                    @else
+                        <p class="text-sm text-slate-600">Daftar bahan sudah digunakan. Periksa sisa kebutuhan pada tiap bahan.</p>
+                    @endif
             @endcan
         </div>
 
@@ -290,7 +324,9 @@
                             @endforeach
                         </div>
 
-                        <x-ui.input label="Catatan Jadwal (Opsional)" name="catatan" :value="$spk->catatan_jadwal" />
+                        <x-ui.select label="Prioritas" name="prioritas" :selected="$spk->prioritas" :options="['rendah'=>'Rendah','normal'=>'Normal','tinggi'=>'Tinggi','mendesak'=>'Mendesak']" required />
+                        <x-ui.input label="Catatan atau alasan perubahan" name="catatan" :required="(bool) $spk->rencana_mulai" />
+                        @if($spk->catatan_jadwal)<p class="text-sm">Catatan terakhir · {{ $spk->catatan_jadwal }}</p>@endif
                         <x-ui.button type="submit" variant="primary" icon="calendar">Simpan Jadwal</x-ui.button>
                     </form>
                 </x-ui.card>
@@ -372,4 +408,5 @@
             </div>
         </div>
     </div>
+    @endif
 </x-layouts.app>

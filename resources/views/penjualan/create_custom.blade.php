@@ -19,6 +19,7 @@
         x-on:keydown.enter="if (step < 5 && $event.target.matches('input:not([type=file],[type=checkbox],[type=radio])')) { $event.preventDefault(); go(step+1) }"
         class="scroll-mt-20">
         @csrf
+        <input type="hidden" name="form_id" value="{{ Str::uuid() }}">
         <nav aria-label="Tahapan pesanan" class="mb-5">
             <div class="flex items-center justify-between text-sm md:hidden">
                 <strong x-text="steps[step - 1]"></strong>
@@ -51,6 +52,7 @@
                             <div><p class="text-xs text-slate-600">Contoh terpilih</p><strong x-text="template.fields.jenis_produk"></strong></div>
                         </div>
                     </template>
+                    <x-ui.input label="Tanggal penyerahan yang diminta" name="jadwal_pengiriman" type="date" :min="today()->toDateString()" />
                 </x-ui.alamat>
             </section>
 
@@ -105,12 +107,11 @@
                 <div class="space-y-4 bg-canvas rounded-lg p-4">
                     <h2 class="font-bold">Perhitungan harga</h2>
                     <dl x-show="quote" class="text-sm space-y-3" aria-live="polite">
-                        <div class="flex justify-between"><dt>Harga dasar</dt><dd x-text="rupiah(quote?.harga_dasar_total ?? 0)"></dd></div>
+                        <div class="flex justify-between"><dt><span x-text="rupiah(quote?.harga_dasar_per_pcs ?? 0)"></span> per tas</dt><dd x-text="rupiah(quote?.harga_dasar_total ?? 0)"></dd></div>
                         <div class="flex justify-between"><dt>Tambahan</dt><dd x-text="rupiah(quote?.total_biaya_opsi ?? 0)"></dd></div>
                         <div class="border-t border-slate-300 pt-3"><dt>Estimasi total</dt><dd class="text-xl font-bold" x-text="rupiah(quote?.harga_kalkulasi_total ?? 0)"></dd></div>
                     </dl>
-                    <x-ui.input label="Harga kesepakatan (Rp)" name="harga_kesepakatan_total" type="number" min="1" step="0.01"
-                        hint="Kosongkan untuk memakai estimasi." />
+                    <p class="text-xs text-slate-600">Tarif mengikuti jumlah, produk, dan bahan yang dipilih. Periksa rincian sebelum membuat penawaran.</p>
                 </div>
             </section>
 

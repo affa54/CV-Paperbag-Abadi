@@ -30,7 +30,7 @@
                 @php $menipis = (float) $bahan->stok_tersedia_live < (float) $bahan->stok_minimum; @endphp
                 <tr>
                     <td class="px-4 py-3 font-medium text-[#253047]">{{ $bahan->kode_bahan }}</td>
-                    <td class="px-4 py-3 font-medium text-[#253047]">{{ $bahan->nama }}</td>
+                    <td class="px-4 py-3 font-medium text-[#253047]">{{ $bahan->nama }}<p class="text-xs text-slate-600">{{ $bahan->supplier->firstWhere('pivot.is_utama', true)?->nama ?? 'Pemasok utama belum dipilih' }}</p></td>
                     <td class="px-4 py-3 capitalize">{{ $bahan->kategori }}</td>
                     <td class="px-4 py-3 text-xs text-[#6B7280]">{{ $bahan->lokasiDefault?->nama ?? '-' }}</td>
                     <td class="px-4 py-3 font-semibold {{ $menipis ? 'text-[#DC2626]' : 'text-[#253047]' }}">
@@ -70,7 +70,8 @@
                     <x-ui.input label="Nama Bahan" name="nama" required />
                     <x-ui.select label="Kategori" name="kategori" :options="['kertas' => 'Kertas', 'tali' => 'Tali', 'lem' => 'Lem', 'tinta' => 'Tinta', 'aksesoris' => 'Aksesoris', 'packaging' => 'Packaging']" required />
                     <x-ui.select label="Satuan" name="satuan_id" :options="$satuanList->pluck('nama', 'id')->toArray()" required />
-                    <x-ui.select label="Lokasi Penyimpanan Default" name="lokasi_default_id" :options="$lokasiList->pluck('nama', 'id')->toArray()" />
+                    <x-ui.select label="Lokasi Penyimpanan Default" name="lokasi_default_id" :options="$lokasiList->pluck('nama', 'id')->toArray()" required />
+                        <x-ui.select label="Pemasok utama" name="supplier_id" :options="$suppliers->all()" required />
                     <x-ui.input label="Stok Minimum" name="stok_minimum" type="number" step="0.01" value="50" required />
                     <x-ui.input label="Lead Time Pengadaan" name="lead_time_hari" type="number" value="3" suffix="hari" required />
                 </div>
@@ -93,7 +94,8 @@
                         <x-ui.input label="Nama Bahan" name="nama" :value="$bahan->nama" required />
                         <x-ui.select label="Kategori" name="kategori" :selected="$bahan->kategori" :options="['kertas' => 'Kertas', 'tali' => 'Tali', 'lem' => 'Lem', 'tinta' => 'Tinta', 'aksesoris' => 'Aksesoris', 'packaging' => 'Packaging']" required />
                         <x-ui.select label="Satuan" name="satuan_id" :selected="$bahan->satuan_id" :options="$satuanList->pluck('nama', 'id')->toArray()" required />
-                        <x-ui.select label="Lokasi Default" name="lokasi_default_id" :selected="$bahan->lokasi_default_id" :options="$lokasiList->pluck('nama', 'id')->toArray()" />
+                        <x-ui.select label="Lokasi Default" name="lokasi_default_id" :selected="$bahan->lokasi_default_id" :options="$lokasiList->pluck('nama', 'id')->toArray()" required />
+                        <x-ui.select label="Pemasok utama" name="supplier_id" :options="$suppliers->all()" :selected="$bahan->supplier->firstWhere('pivot.is_utama', true)?->id" required />
                         <x-ui.input label="Stok Minimum" name="stok_minimum" type="number" step="0.01" :value="$bahan->stok_minimum" required />
                         <x-ui.input label="Lead Time" name="lead_time_hari" type="number" :value="$bahan->lead_time_hari" suffix="hari" required />
                         <x-ui.select label="Status" name="is_active" :selected="$bahan->is_active ? '1' : '0'" :options="['1' => 'Aktif', '0' => 'Nonaktif']" required />

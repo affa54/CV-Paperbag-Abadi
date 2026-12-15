@@ -66,7 +66,7 @@ class PelangganController extends Controller
                 'nama' => $validated['nama'],
                 'tipe_pelanggan' => $validated['tipe_pelanggan'],
                 'no_telepon' => $validated['no_telepon'],
-                'whatsapp' => $validated['whatsapp'] ?: $validated['no_telepon'],
+                'whatsapp' => $validated['whatsapp'] ?? $validated['no_telepon'],
                 'email' => $validated['email'] ?? null,
                 'catatan' => $validated['catatan'] ?? null,
                 'is_active' => true,

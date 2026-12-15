@@ -80,9 +80,11 @@ class OrderEntryTest extends TestCase
         $this->assertDatabaseCount('penjualan', 3);
 
         $data['metode_penyerahan'] = 'ambil_sendiri';
+        $data['jadwal_pengiriman'] = today()->addDays(3)->toDateString();
         $this->post($url, $data + ['alamat_pelanggan_id' => $other->id, 'alamat_pengiriman' => 'Jalan Mawar'])
             ->assertSessionHasNoErrors()->assertSessionHas('status');
         $this->assertNull(Penjualan::latest('id')->firstOrFail()->alamat_pelanggan_id);
+        $this->assertSame($data['jadwal_pengiriman'], Penjualan::latest('id')->firstOrFail()->tanggal_diminta->toDateString());
         $this->assertSame(1, $customer->alamat()->count());
     }
 
@@ -121,5 +123,60 @@ class OrderEntryTest extends TestCase
         $this->assertStringStartsWith('%PDF-', $pdf->getContent());
         $this->post(route('master.produk.katalog-pdf'), ['q' => 'TidakAdaProduk'])->assertSessionHas('error');
         $this->post(route('master.produk.katalog-pdf'), ['produk_ids' => [99999]])->assertSessionHasErrors('produk_ids.0');
+    }
+
+    public function test_ready_draft_is_editable_once_per_version_before_processing(): void
+    {
+        $customer = $this->signInForSales();
+        $values = $this->readyOrder($customer) + ['alamat_pengiriman' => 'Jl. Uji Draf', 'simpan_alamat' => false];
+        $this->post(route('penjualan.ready-stock.store'), $values)->assertSessionHas('status');
+        $draft = Penjualan::latest('id')->firstOrFail();
+        $number = $draft->nomor_penjualan;
+        $count = Penjualan::count();
+        $stock = app(StockService::class);
+        $product = $values['items'][0]['produk_id'];
+        $initial = $stock->availableForProduk($product);
+        $this->get(route('penjualan.ready-stock.edit', $draft))->assertOk()->assertSee($number)->assertSee('Uji Draf');
+        $url = route('penjualan.ready-stock.update', $draft);
+        $values['versi_draf'] = $draft->readyDraftVersion();
+        $values['items'][0]['jumlah_pcs'] = 30;
+        $values['alamat_pengiriman'] = 'Jl. Draf Baru';
+        $this->put($url, $values)->assertSessionHas('status');
+        $this->put($url, $values)->assertSessionHas('error');
+        $this->assertSame($count, Penjualan::count());
+        $this->assertSame($number, $draft->refresh()->nomor_penjualan);
+        $this->assertSame(30, $draft->detailPenjualan->sole()->jumlah_pcs);
+        $this->assertSame('Jl. Draf Baru', $draft->tujuan()->tujuan());
+        $this->assertSame($initial, $stock->availableForProduk($product));
+        $values['versi_draf'] = $draft->readyDraftVersion();
+        $this->post(route('penjualan.sahkan', $draft))->assertSessionHas('status');
+        $this->put($url, $values)->assertSessionHas('error');
+        $this->assertSame($initial - 30, $stock->availableForProduk($product));
+    }
+
+    public function test_customer_search_primary_address_and_deactivation_keep_approved_destination(): void
+    {
+        $this->signInForSales();
+        $data = ['nama' => 'Toko Uji Kertas', 'no_telepon' => '08000000333', 'tipe_pelanggan' => 'perusahaan',
+            'alamat_lengkap' => 'Jalan Bunga 90', 'label_alamat' => 'Toko'];
+        $this->post(route('master.pelanggan.store'), $data)->assertSessionHas('status');
+        $customer = Pelanggan::where('nama', $data['nama'])->sole();
+        foreach ([$customer->nama, $customer->kode_pelanggan, $customer->no_telepon] as $q) {
+            $list = $this->get(route('master.pelanggan.index', ['q' => $q]))->assertOk()->viewData('pelanggan');
+            $this->assertTrue($list->getCollection()->sole()->is($customer));
+        }
+        $order = $this->readyOrder($customer) + ['alamat_pelanggan_id' => $customer->alamat()->sole()->id];
+        $order['aksi'] = 'sahkan';
+        $this->post(route('penjualan.ready-stock.store'), $order)->assertSessionHas('status');
+        $sale = $customer->penjualan()->sole();
+        $data['nama'] = 'Toko Baru';
+        $data['alamat_lengkap'] = 'Jalan Baru 78';
+        $this->post(route('master.pelanggan.alamat.store', $customer), $data + ['nama_penerima' => $data['nama'], 'is_default' => 1])->assertSessionHas('status');
+        $this->put(route('master.pelanggan.update', $customer), $data + ['is_active' => 0])->assertSessionHas('status');
+        $this->assertFalse($customer->refresh()->is_active);
+        $this->assertSame('Jalan Baru 78', $customer->alamat()->where('is_default', true)->sole()->alamat_lengkap);
+        $this->assertSame('Jalan Bunga 90', $sale->refresh()->tujuan()->tujuan());
+        $this->assertSame('Toko Uji Kertas', $sale->namaPemesan());
+        $this->post(route('penjualan.ready-stock.store'), $order)->assertSessionHasErrors('pelanggan_id');
     }
 }

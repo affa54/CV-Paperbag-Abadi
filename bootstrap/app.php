@@ -27,10 +27,11 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->render(function (RuntimeException $error, Request $request) {
-            if ($error::class === RuntimeException::class && $request->isMethod('POST')) {
+            if ($error::class === RuntimeException::class && in_array($request->method(), ['POST', 'PUT'], true)) {
                 if ($request->expectsJson()) {
                     return response()->json(['message' => $error->getMessage()], 422);
                 }
+
                 return back()->with('error', $error->getMessage())->withInput($request->except(['password', 'password_confirmation']));
             }
         });

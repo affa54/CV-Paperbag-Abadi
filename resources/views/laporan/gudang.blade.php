@@ -12,6 +12,7 @@
         <form class="flex flex-wrap items-end gap-3" method="GET">
             <x-ui.input label="Dari tanggal" name="dari" type="date" :value="$dari" />
             <x-ui.input label="Sampai tanggal" name="sampai" type="date" :value="$sampai" />
+            <x-ui.select label="Jenis barang untuk saldo dan mutasi" name="jenis_item" placeholder="Semua jenis" :selected="request('jenis_item')" :options="['bahan_baku'=>'Bahan baku','ready_stock'=>'Ready Stock','custom'=>'Custom']" />
             <x-ui.button type="submit">Terapkan</x-ui.button>
             <x-ui.button :href="url()->current()" variant="secondary">Reset</x-ui.button>
         </form>

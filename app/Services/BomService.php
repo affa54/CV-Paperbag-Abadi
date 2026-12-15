@@ -28,6 +28,9 @@ class BomService
         return DB::transaction(function () use ($spk, $items, $catatan, $actor) {
             $spk = SpkProduksi::lockForUpdate()->findOrFail($spk->id);
             $spk->ensureOpen();
+            if ($spk->permintaanBahan()->exists()) {
+                throw new RuntimeException('BOM sudah menjadi dasar permintaan bahan. Periksa sisa kebutuhan pada BOM aktif.');
+            }
             if (! $items || collect($items)->duplicates('bahan_baku_id')->isNotEmpty()) {
                 throw new RuntimeException('Isi BOM dengan bahan berbeda.');
             }
@@ -44,7 +47,7 @@ class BomService
             ]);
 
             foreach ($items as $row) {
-                $bahan = BahanBaku::query()->where('is_active',true)->findOrFail($row['bahan_baku_id']);
+                $bahan = BahanBaku::query()->where('is_active', true)->findOrFail($row['bahan_baku_id']);
                 $perUnit = (float) $row['kebutuhan_per_unit'];
                 $toleransi = (float) ($row['toleransi_persen'] ?? 0);
                 $targetUnit = (int) $spk->jumlah_target;
@@ -100,11 +103,11 @@ class BomService
                     continue;
                 }
 
-                $bahan = BahanBaku::query()->where('is_active',true)->findOrFail($row['bahan_baku_id']);
-            $line = $bomAktif->detailBom()->where('bahan_baku_id', $bahan->id)->find($row['detail_bom_id'] ?? null);
-            if (! $line || $qtyDiminta + DetailPermintaanBahan::where('detail_bom_id', $line->id)->sum('qty_diminta') > $line->kebutuhan_total) {
-                throw new RuntimeException('Permintaan tidak sesuai sisa kebutuhan BOM aktif.');
-            }
+                $bahan = BahanBaku::query()->where('is_active', true)->findOrFail($row['bahan_baku_id']);
+                $line = $bomAktif->detailBom()->where('bahan_baku_id', $bahan->id)->find($row['detail_bom_id'] ?? null);
+                if (! $line || $qtyDiminta + DetailPermintaanBahan::where('detail_bom_id', $line->id)->sum('qty_diminta') > $line->kebutuhan_total) {
+                    throw new RuntimeException('Permintaan tidak sesuai sisa kebutuhan BOM aktif.');
+                }
 
                 DetailPermintaanBahan::create([
                     'permintaan_bahan_id' => $permintaan->id,
@@ -117,9 +120,9 @@ class BomService
                 ]);
             }
 
-        if (! $permintaan->detailPermintaan()->exists()) {
-            throw new RuntimeException('Pilih minimal satu bahan dengan jumlah positif.');
-        }
+            if (! $permintaan->detailPermintaan()->exists()) {
+                throw new RuntimeException('Pilih minimal satu bahan dengan jumlah positif.');
+            }
             AuditLogger::record('ajukan_permintaan_bahan', $actor, $permintaan, $permintaan->nomor_permintaan);
 
             CrossDivisionAlert::dispatch(

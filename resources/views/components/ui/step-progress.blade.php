@@ -14,6 +14,7 @@
         <h2 class="font-bold">{{ $hintTitle }}</h2>
         <p class="text-slate-600 mt-1">{{ $hintText }}</p>
     </div>
+    {{ $slot }}
     <details class="text-sm text-slate-600">
         <summary>Lihat semua tahap</summary>
         <ol class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

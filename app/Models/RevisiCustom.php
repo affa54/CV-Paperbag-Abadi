@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Support\PrivateFile;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class RevisiCustom extends Model
 {
@@ -31,7 +33,7 @@ class RevisiCustom extends Model
         'total_biaya_opsi',
         'harga_kalkulasi_total',
         'harga_kesepakatan_total',
-        'memengaruhi_produksi',
+        'memengaruhi_produksi', 'bukti_perubahan_path',
         'status',
         'is_aktif',
         'dibuat_oleh',
@@ -89,23 +91,24 @@ class RevisiCustom extends Model
     {
         return $this->hasMany(PermintaanProduksi::class, 'revisi_custom_id');
     }
-    public function persetujuanTerakhir(): \Illuminate\Database\Eloquent\Relations\HasOne
+
+    public function persetujuanTerakhir(): HasOne
     {
         return $this->hasOne(PersetujuanPelanggan::class, 'revisi_custom_id')->latestOfMany();
     }
 
-    public function desainSah(): ?DesainCustom
+    public function desainSah(bool $usulan = false): ?DesainCustom
     {
         $approval = $this->persetujuanTerakhir;
         $design = $approval?->desainCustom;
         $offer = $approval?->penawaranHarga;
-        if (! $this->is_aktif || $this->status !== 'disetujui' ||
+        if ((! $this->is_aktif && ! ($usulan && $this->memengaruhi_produksi)) || $this->status !== 'disetujui' ||
             $design?->status_desain !== 'disetujui' || $design->revisi_custom_id !== $this->id ||
             $approval->penjualan_id !== $this->detailPenjualan->penjualan_id ||
             $offer?->status !== 'disetujui' || $offer->revisi_custom_id !== $this->id ||
             $offer->penjualan_id !== $approval->penjualan_id || $offer->total_penawaran !== $this->harga_kesepakatan_total ||
             $design->id !== $this->desainCustom->sortByDesc('versi_desain')->first()?->id ||
-            ! \App\Support\PrivateFile::disk($approval->bukti_path) || ! \App\Support\PrivateFile::disk($design->file_path)) {
+            ! PrivateFile::disk($approval->bukti_path) || ! PrivateFile::disk($design->file_path)) {
             return null;
         }
 

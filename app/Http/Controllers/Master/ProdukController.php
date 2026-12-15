@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Master;
 
 use App\Http\Controllers\Controller;
+use App\Models\Persediaan;
 use App\Models\Produk;
 use App\Models\Satuan;
 use App\Services\StockService;
@@ -19,7 +20,7 @@ use Illuminate\View\View;
 
 class ProdukController extends Controller
 {
-    private function catalog(string $search, string $type): Builder
+    private function catalog(string $search, string $type, bool $available): Builder
     {
         return Produk::query()
             ->with(['satuan', 'hargaAktif'])
@@ -27,9 +28,15 @@ class ProdukController extends Controller
                 $match->where('nama', 'like', "%{$search}%")
                     ->orWhere('kode_produk', 'like', "%{$search}%")
                     ->orWhere('bahan_utama', 'like', "%{$search}%")
+                    ->orWhere('ukuran_teks', 'like', "%{$search}%")
                     ->orWhere('warna_default', 'like', "%{$search}%");
             }))
             ->when($type !== '', fn ($query) => $query->where('jenis_produk', $type))
+            ->when($available, fn ($query) => $query->where('is_active', true)->whereIn('id',
+                Persediaan::query()->join('item_persediaan as item', 'item.id', '=', 'persediaan.item_persediaan_id')
+                    ->where('item.jenis_item', 'ready_stock')->groupBy('item.produk_id')
+                    ->havingRaw('SUM(stok_layak - stok_teralokasi) >= 1')->select('item.produk_id')
+            ))
             ->orderByDesc('is_active')->orderByDesc('jenis_produk')->orderBy('nama')->orderBy('id');
     }
 
@@ -40,7 +47,7 @@ class ProdukController extends Controller
         $search = trim((string) $request->string('q'));
         $jenis = (string) $request->string('jenis');
 
-        $produk = $this->catalog($search, $jenis)->paginate(12)->withQueryString();
+        $produk = $this->catalog($search, $jenis, $request->boolean('tersedia'))->paginate(12)->withQueryString();
         $stockService->loadProductStock($produk->getCollection());
 
         return view('master.produk.index', [
@@ -152,7 +159,7 @@ class ProdukController extends Controller
             'jenis' => ['nullable', 'in:ready_stock,custom_template'],
         ]);
         $ids = $filters['produk_ids'] ?? [];
-        $items = $this->catalog($filters['q'] ?? '', $filters['jenis'] ?? '')
+        $items = $this->catalog($filters['q'] ?? '', $filters['jenis'] ?? '', $request->boolean('tersedia'))
             ->where('is_active', true)
             ->when($ids, fn ($query) => $query->whereIn('id', $ids))
             ->get();
@@ -166,6 +173,10 @@ class ProdukController extends Controller
             'items' => $items,
             'tanggalCetak' => now()->format('d/m/Y H:i'),
         ]);
+
+        if ($request->boolean('preview')) {
+            return $pdf->stream('Katalog-Produk-Paperbag-Abadi.pdf');
+        }
 
         return $pdf->download('Katalog-Produk-Paperbag-Abadi.pdf');
     }

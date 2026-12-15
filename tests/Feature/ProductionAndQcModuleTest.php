@@ -17,6 +17,7 @@ use App\Services\ReworkService;
 use App\Services\SpkService;
 use App\Services\WarehouseService;
 use Database\Seeders\DatabaseSeeder;
+use Database\Seeders\ExpoScenarioSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use RuntimeException;
 use Tests\TestCase;
@@ -87,6 +88,10 @@ class ProductionAndQcModuleTest extends TestCase
             'tanggal_target_selesai' => now()->addDays(3)->toDateString(),
         ], TahapProduksi::query()->where('wajib_default', true)->pluck('id')->all(), $kepalaProduksi);
 
+        ExpoScenarioSeeder::supply($spk, $kepalaProduksi, $operator, User::where('email', 'petugas.gudang@paperbagabadi.test')->sole());
+        $preparation = $spk->tahapan->first();
+        $spkService->assignOperators($preparation, [$operator->id], null, $kepalaProduksi);
+        $preparation->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHours(2), 'qty_dikerjakan' => 100, 'qty_selesai' => 100]);
         $tahapLipat = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_pelipatan');
         $tahapPraPacking = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_pra_packing');
         foreach ([$tahapLipat, $tahapPraPacking] as $stage) {
@@ -130,6 +135,11 @@ class ProductionAndQcModuleTest extends TestCase
         $rework = $pemLipat->rework()->firstOrFail();
 
         // Pra-packing lolos 90 pcs, namun masih ada rework terbuka -> serah terima harus terhambat!
+        $rope = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_penalian');
+        $spkService->assignOperators($rope, [$operator->id], null, $kepalaProduksi);
+        $rope->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'qty_dikerjakan' => 90, 'qty_selesai' => 90]);
+        $ropeQc = $qcService->submitForQc($rope, 90, null, $operator);
+        $qcService->recordInspection($ropeQc, ['qty_diperiksa' => 90, 'qty_lolos' => 90, 'qty_gagal' => 0], null, $stafQc);
         $tahapPraPacking->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 90, 'qty_selesai' => 90]);
         $qcrPra = $qcService->submitForQc($tahapPraPacking, 90, null, $operator);
         $qcService->recordInspection($qcrPra, [

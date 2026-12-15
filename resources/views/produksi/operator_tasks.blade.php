@@ -22,9 +22,13 @@
                 @php
                     $siap = $tahap->siapQc(auth()->user());
                     $sisa = $tahap->sisaPekerjaan();
+                    $progress = $tahap->progresProduksi->first();
                 @endphp
                 <div class="mb-4 text-sm space-y-1">
                     <p>Progres saya {{ $tahap->progresProduksi->sum('qty_selesai') }} pcs · Sisa tahap {{ $sisa }} pcs · Siap QC {{ $siap }} pcs</p>
+                    <p>Bahan diterima untuk {{ $spk->kapasitasBahan() }} tas. Batas tahap saat ini {{ $tahap->batasPekerjaan() }} tas.</p>
+                    @if(!$spk->kapasitasBahan())<p>Minta Kepala Produksi memeriksa daftar kebutuhan dan penyerahan bahan dari Gudang.</p>@endif
+                    @if($progress)<p>Terakhir dicatat {{ $progress->updated_at->format('d/m/Y H:i') }} · {{ $progress->hambatan }}</p>@endif
                     <p>{{ $tahap->standar_qc_snapshot }}</p>
                     @foreach($tahap->pengajuanQc->where('diajukan_oleh',auth()->id()) as $qc)
                         <p>{{ $qc->nomor_pengajuan_qc }} · {{ $qc->batchProduksi?->kode_batch }} · {{ $qc->status->label() }} · Lolos {{ $qc->pemeriksaanQc->sum('qty_lolos') }} · Gagal {{ $qc->pemeriksaanQc->sum('qty_gagal') }}</p>
@@ -53,8 +57,8 @@
                         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                             <x-ui.input label="Waktu Mulai" name="waktu_mulai" type="datetime-local" :value="now()->format('Y-m-d\TH:i')" required />
                             <x-ui.input label="Waktu Selesai" name="waktu_selesai" type="datetime-local" :value="now()->format('Y-m-d\TH:i')" />
-                            <x-ui.input label="Jumlah Dikerjakan" name="qty_dikerjakan" type="number" min="1" :max="$sisa" suffix="pcs" required />
-                            <x-ui.input label="Jumlah Selesai" name="qty_selesai" type="number" suffix="pcs" required />
+                            <x-ui.input label="Total dikerjakan" name="qty_dikerjakan" type="number" min="1" :value="$progress?->qty_dikerjakan" :max="$sisa + ($progress?->qty_selesai ?? 0)" suffix="pcs" required />
+                            <x-ui.input label="Total selesai" name="qty_selesai" type="number" :value="$progress?->qty_selesai" min="0" suffix="pcs" required />
                         </div>
                         <x-ui.input label="Hambatan / Catatan (Opsional)" name="hambatan" placeholder="Kosongkan jika lancar" />
                         <x-ui.button type="submit" :disabled="!$sisa" size="sm" variant="primary" icon="save">Simpan Progres</x-ui.button>

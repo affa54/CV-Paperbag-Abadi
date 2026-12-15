@@ -6,6 +6,7 @@ use App\Models\AlamatPelanggan;
 use App\Models\BahanBaku;
 use App\Models\HargaDasarCustom;
 use App\Models\HargaProduk;
+use App\Models\KategoriCacat;
 use App\Models\LokasiPenyimpanan;
 use App\Models\Mesin;
 use App\Models\OpsiCustom;
@@ -36,7 +37,12 @@ class DemoOperationalSeeder extends Seeder
         WarehouseService $warehouseService,
         ProcurementService $procurementService,
     ): void {
-        // Idempotent guard: hanya seed operasional jika belum ada produk.
+        if (! app()->environment('local', 'testing')
+            || config('payments.ready_stock') === null
+            || config('payments.custom') === null) {
+            return;
+        }
+
         if (Produk::query()->exists()) {
             return;
         }
@@ -178,8 +184,8 @@ class DemoOperationalSeeder extends Seeder
 
         $sup1 = Supplier::create(['kode_supplier' => 'SUP-001', 'nama' => 'PT Kertas Mandiri Jaya', 'alamat' => 'Jl. Industri Raya No. 88, Semarang', 'kota' => 'Semarang', 'kontak_person' => 'Pak Darmawan', 'no_telepon' => '0247654321']);
         $sup2 = Supplier::create(['kode_supplier' => 'SUP-002', 'nama' => 'CV Tali & Aksesoris Nusantara', 'alamat' => 'Jl. Solo KM 9, Sleman', 'kota' => 'Sleman', 'kontak_person' => 'Bu Ratna', 'no_telepon' => '0274551234']);
-        $sup1->bahanBaku()->sync([$bbKraft->id => ['harga_estimasi' => 4200, 'lead_time_hari' => 3], $bbArt->id => ['harga_estimasi' => 6500, 'lead_time_hari' => 4]]);
-        $sup2->bahanBaku()->sync([$bbTali->id => ['harga_estimasi' => 28000, 'lead_time_hari' => 2], $bbLem->id => ['harga_estimasi' => 35000, 'lead_time_hari' => 2]]);
+        $sup1->bahanBaku()->sync([$bbKraft->id => ['is_utama' => true, 'harga_estimasi' => 4200, 'lead_time_hari' => 3], $bbArt->id => ['is_utama' => true, 'harga_estimasi' => 6500, 'lead_time_hari' => 4]]);
+        $sup2->bahanBaku()->sync([$bbTali->id => ['is_utama' => true, 'harga_estimasi' => 28000, 'lead_time_hari' => 2], $bbLem->id => ['is_utama' => true, 'harga_estimasi' => 35000, 'lead_time_hari' => 2]]);
 
         Mesin::create(['kode_mesin' => 'MSN-CTK-01', 'nama' => 'Mesin Cetak Offset Heidelberg', 'jenis' => 'Offset', 'kapasitas_per_jam' => 500, 'status' => 'aktif']);
         Mesin::create(['kode_mesin' => 'MSN-LPT-01', 'nama' => 'Mesin Pon & Lipat Otomatis', 'jenis' => 'Finishing', 'kapasitas_per_jam' => 600, 'status' => 'aktif']);
@@ -257,7 +263,7 @@ class DemoOperationalSeeder extends Seeder
         $salesService->confirmCustomerReceipt($pjl2->pengiriman()->firstOrFail(), [
             'tanggal_diterima' => now()->subDay(),
             'nama_penerima' => 'Budi Santosa',
-        ], null, $adminPenjualan);
+        ], ExpoScenarioSeeder::proof('Penerimaan pelanggan'), $adminPenjualan);
 
         // 8. Skenario 3: Custom Order -> Validasi -> SPK -> BOM -> Permintaan Bahan -> Progres -> Pengajuan QC
         $salesService->createCustomOrder([
@@ -304,6 +310,9 @@ class DemoOperationalSeeder extends Seeder
             'qty_diserahkan' => round((float) $d->qty_diminta * 0.5, 2),
         ])->all(), $operator->name, 'Penyerahan tahap 1', $petugasGudang);
 
+        $preparation = $spkBatch->tahapan->first();
+        $spkService->assignOperators($preparation, [$operator->id], 'Persiapan batch awal', $kepalaProduksi);
+        $preparation->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHours(2), 'waktu_selesai' => now()->subHour(), 'qty_dikerjakan' => 250, 'qty_selesai' => 250]);
         $tahapCetak = $spkBatch->tahapan->firstWhere('titik_qc_kode', 'qc_hasil_cetak');
         if ($tahapCetak) {
             $spkService->assignOperators($tahapCetak, [$operator->id], 'Cetak 500 lembar awal', $kepalaProduksi);
@@ -319,6 +328,7 @@ class DemoOperationalSeeder extends Seeder
             'instruksi_kerja' => 'Restock gudang ukuran besar',
         ], TahapProduksi::query()->where('kode_tahap', 'PRA_PACKING')->pluck('id')->all(), $kepalaProduksi);
 
+        ExpoScenarioSeeder::supply($spkRestock, $kepalaProduksi, $operator, $petugasGudang);
         $tahapPraPacking = $spkRestock->tahapan->firstWhere('titik_qc_kode', 'qc_pra_packing');
         if ($tahapPraPacking) {
             $spkService->assignOperators($tahapPraPacking, [$operator->id], 'Proses pra-packing', $kepalaProduksi);
@@ -328,9 +338,9 @@ class DemoOperationalSeeder extends Seeder
                 'qty_diperiksa' => 300,
                 'qty_lolos' => 280,
                 'qty_gagal' => 20,
-            'kategori_cacat_id' => \App\Models\KategoriCacat::firstOrFail()->id,
-            'catatan' => 'Periksa sambungan lem',
-            'tindakan_disarankan' => 'rework',
+                'kategori_cacat_id' => KategoriCacat::firstOrFail()->id,
+                'catatan' => 'Periksa sambungan lem',
+                'tindakan_disarankan' => 'rework',
                 'dugaan_penyebab' => 'Lem ujung kurang rapat',
                 'instruksi_perbaikan' => 'Lem ulang 20 pcs dan ajukan QC ulang',
             ], null, $stafQc);

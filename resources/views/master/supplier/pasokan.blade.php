@@ -1,5 +1,6 @@
 <fieldset class="space-y-3">
     <legend class="text-sm font-semibold">Bahan yang dipasok</legend>
+    <p class="text-xs text-slate-600">Pemasok pertama menjadi pemasok utama. Ganti pilihan utama melalui master bahan.</p>
     @foreach($bahanList as $material)
         @php $pivot = $supplier?->bahanBaku->find($material->id)?->pivot; @endphp
         <div class="border-t border-line pt-2 text-sm">

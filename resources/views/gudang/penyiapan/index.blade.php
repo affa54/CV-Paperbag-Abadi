@@ -14,7 +14,7 @@
                 };
             @endphp
 
-            <x-ui.card title="{{ $siap->nomor_penyiapan }} — {{ $siap->penjualan?->nomor_penjualan }}" subtitle="Pelanggan: {{ $siap->penjualan?->pelanggan?->nama }} • {{ $siap->penjualan?->metode_penyerahan === 'dikirim' ? 'Dikirim' : 'Ambil Sendiri' }}">
+            <x-ui.card title="{{ $siap->nomor_penyiapan }} — {{ $siap->penjualan?->nomor_penjualan }}" subtitle="Pelanggan: {{ $siap->penjualan?->namaPemesan() }} • {{ $siap->penjualan?->metode_penyerahan === 'dikirim' ? 'Dikirim' : 'Ambil Sendiri' }}">
                 <x-slot:actions>
                     <x-ui.badge :variant="$siap->status === 'selesai' ? 'green' : ($siap->status === 'siap_dikeluarkan' ? 'blue' : 'yellow')">
                         {{ ucfirst(str_replace('_', ' ', $siap->status)) }}
@@ -25,6 +25,13 @@
                         </x-ui.button>
                     @endforeach
                 </x-slot:actions>
+
+                @if($jadwal = $siap->penjualan->tanggal_disepakati)
+                    <p class="mb-2 font-semibold text-sm">Jadwal penyerahan · {{ $jadwal->format('d/m/Y') }}</p>
+                @endif
+                @if($siap->penjualan->metode_penyerahan === 'dikirim' && ($tujuan = $siap->penjualan->tujuan()))
+                    <p class="mb-4 break-words text-sm"><strong>{{ $tujuan->nama_penerima }}</strong> · {{ $tujuan->tujuan() }}</p>
+                @endif
 
                 <div class="mb-4 grid grid-cols-3 gap-2 text-xs">
                     <div class="px-3 py-2 rounded-lg border {{ $stepSiap === 1 ? 'bg-[#333E5B] text-white border-[#333E5B] font-semibold' : ($stepSiap > 1 ? 'bg-green-50 text-[#16A34A] border-green-200' : 'bg-[#F6F7FB] border-[#E5E7EB]') }}">
@@ -61,6 +68,8 @@
                         @endforeach
                         <x-ui.button type="submit" variant="primary" size="sm">Selesaikan Ambil & Kemas Barang</x-ui.button>
                     </form>
+            @elseif($siap->status === 'siap_dikeluarkan' && \App\Services\PaymentTerms::blocker($siap->penjualan, true))
+                <x-ui.alert type="warning">Tahan pengeluaran. Minta Admin Penjualan memeriksa syarat pembayaran dan verifikasi pelunasan.</x-ui.alert>
                 @elseif($siap->status === 'siap_dikeluarkan' && auth()->user()->can('execute-warehouse-operations'))
                     <form method="POST" action="{{ route('gudang.penyiapan.dispatch', $siap) }}" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end p-4 rounded-xl bg-blue-50/60 border border-blue-200">
                         @csrf

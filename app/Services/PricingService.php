@@ -5,15 +5,15 @@ namespace App\Services;
 use App\Models\HargaDasarCustom;
 use App\Models\HargaProduk;
 use App\Models\OpsiCustom;
+use App\Models\Produk;
 use App\Models\TarifCustom;
 use App\Models\User;
 use App\Models\UsulanHarga;
-use App\Models\Produk;
 use App\Support\AuditLogger;
-use Illuminate\Support\Facades\Gate;
-use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 class PricingService
@@ -65,7 +65,7 @@ class PricingService
             ->where(fn ($query) => $query->whereNull('bahan_baku_id')->orWhere('bahan_baku_id', $bahanBakuId))
             ->orderByDesc('produk_id')->orderByDesc('bahan_baku_id')
             ->orderByDesc('min_qty')->orderByDesc('berlaku_mulai')->orderByDesc('id')->first();
-        if (! $fallback) {
+        if (! $fallback || $fallback->harga_dasar_per_pcs <= 0 || $qty < 1) {
             throw new RuntimeException('Aturan harga dasar custom belum ditetapkan oleh Pimpinan.');
         }
 
@@ -177,6 +177,25 @@ class PricingService
                 }
                 if (isset($data['kode_aturan']) && HargaDasarCustom::where('kode_aturan', $data['kode_aturan'])->exists()) {
                     throw ValidationException::withMessages(['harga' => 'Kode aturan sudah digunakan. Tolak usulan dan catat kode baru.']);
+                }
+                $start = Carbon::parse($data['berlaku_mulai'])->startOfDay();
+                $scope = match ($draft->jenis) {
+                    'harga_produk' => ['produk_id'],
+                    'harga_dasar_custom' => ['produk_id', 'bahan_baku_id'],
+                    'tarif_custom' => ['opsi_custom_id'],
+                };
+                $same = $class::query()->where('is_active', true)
+                    ->where('min_qty', $data['min_qty'])->where('max_qty', $data['max_qty'] ?? null)
+                    ->where(fn ($q) => $q->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai', '>=', $start))
+                    ->when(isset($data['berlaku_sampai']), fn ($q) => $q->whereDate('berlaku_mulai', '<=', $data['berlaku_sampai']));
+                foreach ($scope as $key) {
+                    $same->where($key, $data[$key] ?? null);
+                }
+                foreach ($same->lockForUpdate()->get() as $current) {
+                    if ($current->berlaku_mulai->gte($start)) {
+                        throw ValidationException::withMessages(['harga' => 'Masa berlaku bertabrakan dengan tarif yang sudah dijadwalkan.']);
+                    }
+                    $current->update(['berlaku_sampai' => $start->copy()->subDay()->toDateString()]);
                 }
                 $data['ditetapkan_oleh'] = $actor->id;
                 $data['is_active'] = true;
