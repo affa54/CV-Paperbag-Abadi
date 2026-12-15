@@ -25,14 +25,14 @@
                 description="Pengajuan QC hasil cetak, pelipatan, penalian, pra-packing, maupun QC ulang akan muncul di sini."
             />
         @else
-            <x-ui.table :headers="['No. Pengajuan', 'Nomor SPK', 'Tahapan', 'Jenis', 'Jumlah Diajukan', 'Waktu Pengajuan', 'Status']">
+            <x-ui.table :headers="['No. Pengajuan', 'Nomor SPK', 'Tahapan', 'Jenis', 'Diajukan / Sisa', 'Waktu Pengajuan', 'Status']">
                 @foreach($antreanQc as $item)
                     <tr>
-                        <td class="px-4 py-3 font-medium text-[#253047]">{{ $item->nomor_pengajuan_qc }}</td>
+                        <td class="px-4 py-3 font-medium text-[#253047]"><a class="underline" href="{{ route('qc.show',$item) }}">{{ $item->nomor_pengajuan_qc }}</a></td>
                         <td class="px-4 py-3">{{ $item->spkProduksi?->nomor_spk }}</td>
                         <td class="px-4 py-3">{{ $item->spkTahap?->nama_tahap_snapshot }}</td>
                         <td class="px-4 py-3">{{ $item->jenis_pengajuan === 'ulang' ? 'QC Ulang' : 'QC Awal' }}</td>
-                        <td class="px-4 py-3 font-medium">{{ number_format($item->qty_diajukan) }} pcs</td>
+                        <td class="px-4 py-3 font-medium">{{ $item->qty_diajukan }} / {{ $item->qty_diajukan - $item->pemeriksaanQc->sum('qty_diperiksa') }} pcs</td>
                         <td class="px-4 py-3">{{ $item->waktu_pengajuan?->format('d/m/Y H:i') }}</td>
                         <td class="px-4 py-3">
                             <x-ui.badge :variant="$item->status->badgeVariant()">{{ $item->status->label() }}</x-ui.badge>

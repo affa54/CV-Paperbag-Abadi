@@ -23,6 +23,7 @@
                         @foreach($opn->detailOpname as $det)
                             @php $nama = $det->persediaan?->itemPersediaan?->bahanBaku?->nama ?? $det->persediaan?->itemPersediaan?->produk?->nama ?? $det->persediaan?->itemPersediaan?->kode_item; @endphp
                             <p>{{ $nama }}: Sistem {{ $det->stok_sistem }} vs Fisik {{ $det->stok_fisik }} (<strong>{{ $det->selisih >= 0 ? '+' : '' }}{{ $det->selisih }}</strong>)</p>
+                            <p>{{ $det->persediaan->lokasiPenyimpanan->nama }} · {{ $det->alasan }}</p>
                         @endforeach
                     </td>
                     <td class="px-4 py-3 text-xs">{{ $opn->pembuat?->name }}</td>
@@ -55,16 +56,16 @@
 
     @can('manage-warehouse-procurement')
         <x-ui.modal name="modal-opname" title="Catat Stock Opname" maxWidth="xl">
-            <form method="POST" action="{{ route('gudang.opname.store') }}" class="space-y-4">
+            <form x-data="{ locationId: '' }" method="POST" action="{{ route('gudang.opname.store') }}" class="space-y-4">
                 @csrf
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <x-ui.input label="Tanggal Opname" name="tanggal_opname" type="date" :value="now()->toDateString()" required />
-                    <x-ui.select label="Lokasi (Opsional)" name="lokasi_penyimpanan_id" placeholder="Semua Lokasi" :options="$lokasiList->pluck('nama', 'id')->toArray()" />
+                    <x-ui.select x-model="locationId" label="Lokasi (Opsional)" name="lokasi_penyimpanan_id" placeholder="Semua Lokasi" :options="$lokasiList->pluck('nama', 'id')->toArray()" />
                 </div>
                 <div class="max-h-60 overflow-y-auto border border-[#E5E7EB] rounded-lg divide-y divide-[#E5E7EB]">
                     @foreach($persediaanList as $idx => $p)
                         @php $nama = $p->itemPersediaan?->bahanBaku?->nama ?? $p->itemPersediaan?->produk?->nama ?? $p->itemPersediaan?->kode_item; @endphp
-                        <div class="p-3 grid grid-cols-12 gap-2 items-center text-xs">
+                        <fieldset x-show="!locationId || locationId == {{ $p->lokasi_penyimpanan_id }}" :disabled="locationId && locationId != {{ $p->lokasi_penyimpanan_id }}" class="p-3 grid grid-cols-12 gap-2 items-center text-xs">
                             <input type="hidden" name="items[{{ $idx }}][persediaan_id]" value="{{ $p->id }}">
                             <div class="col-span-5">
                                 <p class="font-semibold">{{ $nama }}</p>
@@ -72,7 +73,7 @@
                             </div>
                             <input type="number" step="0.01" name="items[{{ $idx }}][stok_fisik]" value="{{ $p->stok_fisik }}" class="col-span-3 rounded border border-[#E5E7EB] px-2 py-1" required>
                             <input type="text" name="items[{{ $idx }}][alasan]" placeholder="Alasan selisih" class="col-span-4 rounded border border-[#E5E7EB] px-2 py-1">
-                        </div>
+                    </fieldset>
                     @endforeach
                 </div>
                 <input type="hidden" name="ajukan" value="1">

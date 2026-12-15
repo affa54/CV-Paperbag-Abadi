@@ -6,14 +6,21 @@
 >
     <x-slot:primaryAction>
         <x-ui.badge :variant="$penjualan->status->badgeVariant()">{{ $penjualan->status->label() }}</x-ui.badge>
+        @if($penjualan->canIssueReceipt())
+            <x-ui.button :href="route('penjualan.nota', $penjualan)" icon="file-down">Unduh nota PDF</x-ui.button>
+        @endif
     </x-slot:primaryAction>
 
     @php
         $detailCustom = $penjualan->detailPenjualan->first();
         $revisiAktif = $detailCustom?->revisiCustom?->where('is_aktif', true)->first();
-        $punyaDesain = $revisiAktif ? $revisiAktif->desainCustom->isNotEmpty() : false;
-        $punyaPersetujuan = $revisiAktif ? $penjualan->persetujuanPelanggan->where('revisi_custom_id', $revisiAktif->id)->isNotEmpty() : false;
+        $desainTerbaru = $revisiAktif?->desainCustom->sortByDesc('versi_desain')->first();
+        $penawaran = $penjualan->penawaranHarga->where('revisi_custom_id', $revisiAktif?->id)->sortByDesc('id')->first();
+        $punyaDesain = (bool) \App\Support\PrivateFile::disk($desainTerbaru?->file_path);
+        $punyaPersetujuan = (bool) $revisiAktif?->desainSah();
         $kirim = $penjualan->pengiriman->first();
+        $dikembalikan = $revisiAktif ? $detailCustom->permintaanProduksi->where('revisi_custom_id',$revisiAktif->id)->firstWhere('status','dikembalikan') : null;
+        $dapatDirevisi = ! $penjualan->disahkan_at && in_array($penjualan->status, [\App\Enums\StatusPenjualan::DRAF, \App\Enums\StatusPenjualan::MENUNGGU_PERSETUJUAN_PELANGGAN], true);
 
         if ($penjualan->jenis_penjualan === 'custom') {
             $steps = ['Unggah Desain', 'Persetujuan Pelanggan', 'Sahkan Pesanan', 'Proses Produksi', 'Siap / Dikirim', 'Selesai'];
@@ -52,17 +59,24 @@
         }
     @endphp
 
-    {{-- Panduan Step-by-Step --}}
+    @if($dikembalikan)
+        <x-ui.alert type="warning">Produksi mengembalikan permintaan {{ $dikembalikan->nomor_permintaan }}. {{ $dikembalikan->catatan_validasi }} Buat revisi spesifikasi untuk pengajuan berikutnya.</x-ui.alert>
+    @elseif(!in_array($penjualan->status,[\App\Enums\StatusPenjualan::DIBATALKAN,\App\Enums\StatusPenjualan::MENUNGGU_PEMBATALAN]))
     <x-ui.step-progress
         :steps="$steps"
         :currentStep="$currentStep"
         :hintTitle="$hintTitle"
         :hintText="$hintText"
     />
+    @endif
 
-    {{-- Kotak Aksi Fokus (Hanya menampilkan 1 aksi yang relevan dengan tahap sekarang!) --}}
+
+    @if($kirim?->bukti_penerimaan_path)<x-ui.berkas jenis="penerimaan" :id="$kirim->id" :path="$kirim->bukti_penerimaan_path" label="Bukti penerimaan pelanggan" />@endif
+    @if($revisiAktif && ! $punyaPersetujuan && $penjualan->disahkan_at)
+        <x-ui.alert type="warning">Arsip lama tidak memiliki desain atau bukti persetujuan yang dapat diperiksa. Konfirmasikan arsip kepada Admin Penjualan.</x-ui.alert>
+    @endif
     @can('update', $penjualan)
-        @if($penjualan->status !== \App\Enums\StatusPenjualan::DIBATALKAN && $penjualan->status !== \App\Enums\StatusPenjualan::SELESAI)
+        @if(!$dikembalikan && !in_array($penjualan->status,[\App\Enums\StatusPenjualan::DIBATALKAN,\App\Enums\StatusPenjualan::MENUNGGU_PEMBATALAN,\App\Enums\StatusPenjualan::SELESAI]))
             @if($penjualan->jenis_penjualan === 'custom' && $currentStep === 1 && $revisiAktif)
                 <x-ui.card title="Langkah 1: Unggah File Desain Custom">
                     <form method="POST" action="{{ route('penjualan.custom.desain.store', $revisiAktif) }}" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
@@ -76,9 +90,15 @@
                 <x-ui.card title="Langkah 2: Catat Persetujuan Pelanggan">
                     <form method="POST" action="{{ route('penjualan.persetujuan.store', $penjualan) }}" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
                         @csrf
-                        <x-ui.select label="Disetujui Lewat" name="kanal_persetujuan" :options="['whatsapp' => 'WhatsApp', 'tatap_muka' => 'Tatap Muka']" required />
+                    <div class="md:col-span-4">
+                        <strong>Persetujuan gabungan desain v{{ $desainTerbaru->versi_desain }} dan penawaran {{ $penawaran?->nomor_penawaran }}</strong>
+                        <p>Arsipkan bukti yang mencakup desain serta harga Rp {{ number_format($penawaran?->total_penawaran, 2, ',', '.') }}.</p>
+                    </div>
+                    <input type="hidden" name="desain_custom_id" value="{{ $desainTerbaru->id }}">
+                    <input type="hidden" name="penawaran_harga_id" value="{{ $penawaran?->id }}">
+                    <x-ui.select label="Kanal persetujuan" name="kanal_persetujuan" :options="['whatsapp'=>'WhatsApp', 'dokumen'=>'Dokumen bertanda tangan', 'tatap_muka'=>'Tatap muka', 'email'=>'Email', 'lainnya'=>'Lainnya']" required />
                         <x-ui.input label="Tanggal Disetujui" name="disetujui_pada" type="date" :value="now()->toDateString()" required />
-                        <x-ui.input label="Bukti Chat / Foto (Opsional)" name="bukti_file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" />
+                    <x-ui.input label="Bukti desain dan harga (maks. 4 MB)" name="bukti_file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" required />
                         <x-ui.button type="submit" variant="primary" icon="check">Simpan Persetujuan</x-ui.button>
                     </form>
                 </x-ui.card>
@@ -155,7 +175,7 @@
                 <x-ui.table :headers="['Produk / Item', 'Ukuran & Bahan', 'Jumlah', 'Harga Satuan', 'Subtotal']">
                     @foreach($penjualan->detailPenjualan as $detail)
                         <tr>
-                            <td class="px-4 py-3 font-medium">{{ $detail->nama_item_snapshot }}</td>
+                            <td class="px-4 py-3 font-medium">@if($detail->produk)<x-ui.berkas jenis="produk" :id="$detail->produk_id" :path="$detail->produk->foto_path" :label="$detail->nama_item_snapshot" compact />@endif {{ $detail->nama_item_snapshot }}</td>
                             <td class="px-4 py-3 text-xs text-[#6B7280]">{{ $detail->ukuran_snapshot }} • {{ $detail->bahan_snapshot }}</td>
                             <td class="px-4 py-3 font-semibold">{{ number_format($detail->jumlah_pcs) }} pcs</td>
                             <td class="px-4 py-3">Rp {{ number_format((float) $detail->harga_satuan_snapshot, 0, ',', '.') }}</td>
@@ -179,9 +199,7 @@
                             <div class="flex items-center justify-between p-3 rounded-lg bg-[#F6F7FB] border border-[#E5E7EB] text-xs">
                                 <div>
                                     <span class="font-semibold">Desain v{{ $desain->versi_desain }}:</span>
-                                    <a href="{{ asset('storage/'.$desain->file_path) }}" target="_blank" class="text-[#2563EB] hover:underline font-medium">
-                                        {{ $desain->nama_file_asli }}
-                                    </a>
+                                    <x-ui.berkas jenis="desain" :id="$desain->id" :path="$desain->file_path" :label="$desain->nama_file_asli" />
                                 </div>
                                 <x-ui.badge :variant="$desain->status_desain === 'disetujui' ? 'green' : 'yellow'">
                                     {{ ucfirst(str_replace('_', ' ', $desain->status_desain)) }}
@@ -191,8 +209,63 @@
                             <p class="text-xs text-[#6B7280]">Belum ada desain yang diunggah.</p>
                         @endforelse
                     </div>
-
-                    @if($punyaDesain && auth()->user()->can('update', $penjualan))
+                    <div class="space-y-2 text-sm mt-4">
+                        <p>Target {{ $revisiAktif->target_selesai?->format('d/m/Y') ?? 'belum ditetapkan' }} · Kalkulasi Rp {{ number_format($revisiAktif->harga_kalkulasi_total, 2, ',', '.') }} · Kesepakatan Rp {{ number_format($revisiAktif->harga_kesepakatan_total, 2, ',', '.') }}</p>
+                        @foreach($revisiAktif->detailBiayaCustom as $biaya)
+                            <p>{{ $biaya->nama_opsi_snapshot }} · {{ $biaya->jumlah_pengali }} × Rp {{ number_format($biaya->nominal_snapshot, 2, ',', '.') }}</p>
+                        @endforeach
+                        @foreach($detailCustom->revisiCustom as $version)
+                            <details class="border-t border-line py-2">
+                                <summary>Spesifikasi v{{ $version->versi }} · {{ $version->jumlah_pcs }} pcs · {{ $version->is_aktif ? 'Aktif' : 'Arsip' }}</summary>
+                                <p>{{ $version->spesifikasi_bahan }} · {{ $version->warna }} · {{ $version->cetakan }} · {{ $version->catatan_khusus }}</p>
+                                @foreach($penjualan->penawaranHarga->where('revisi_custom_id', $version->id) as $offer)
+                                    <p>{{ $offer->nomor_penawaran }} · Rp {{ number_format($offer->total_penawaran, 2, ',', '.') }} · sampai {{ $offer->berlaku_sampai?->format('d/m/Y') }}</p>
+                                @endforeach
+                                @if(! $version->is_aktif)
+                                    @foreach($version->desainCustom as $file)
+                                        <x-ui.berkas jenis="desain" :id="$file->id" :path="$file->file_path" :label="$file->nama_file_asli" compact />
+                                    @endforeach
+                                @endif
+                                @foreach($penjualan->persetujuanPelanggan->where('revisi_custom_id', $version->id) as $approval)
+                                    <p>Desain v{{ $approval->desainCustom?->versi_desain }} · {{ $approval->penawaranHarga?->nomor_penawaran }} · {{ $approval->kanal_persetujuan }} · {{ $approval->disetujui_pada?->format('d/m/Y H:i') }} · {{ $approval->pencatat?->name }}</p>
+                                    <x-ui.berkas jenis="persetujuan" :id="$approval->id" :path="$approval->bukti_path" label="Bukti persetujuan" compact />
+                                @endforeach
+                            </details>
+                        @endforeach
+                        @can('update', $penjualan)
+                            @if($dapatDirevisi)
+                                <details>
+                                    <summary>Revisi spesifikasi dan terbitkan penawaran baru</summary>
+                                    <form method="POST" action="{{ route('penjualan.revisi', $penjualan) }}" class="grid sm:grid-cols-2 gap-3 mt-3" data-confirm="Harga akan dihitung ulang. Desain dan bukti baru diperlukan. Lanjutkan?">
+                                        @csrf
+                                        <x-ui.input name="jumlah_pcs" label="Jumlah" type="number" :value="$revisiAktif->jumlah_pcs" min="1" required />
+                                        <x-ui.input name="target_selesai" label="Target" type="date" :value="$revisiAktif->target_selesai?->format('Y-m-d')" required />
+                                <x-ui.input name="panjang_cm" label="Panjang (cm)" type="number" step="0.01" min="1" :value="$revisiAktif->panjang_cm" required />
+                                <x-ui.input name="lebar_cm" label="Lebar (cm)" type="number" step="0.01" min="1" :value="$revisiAktif->lebar_cm" required />
+                                <x-ui.input name="tinggi_cm" label="Tinggi (cm)" type="number" step="0.01" min="1" :value="$revisiAktif->tinggi_cm" required />
+                                <x-ui.input name="spesifikasi_bahan" label="Spesifikasi bahan" :value="$revisiAktif->spesifikasi_bahan" required />
+                                <x-ui.input name="tali" label="Tali" :value="$revisiAktif->tali" />
+                                <x-ui.input name="finishing" label="Finishing" :value="$revisiAktif->finishing" />
+                                        <x-ui.input name="warna" label="Warna" :value="$revisiAktif->warna" />
+                                        <x-ui.input name="cetakan" label="Cetakan" :value="$revisiAktif->cetakan" />
+                                <fieldset class="sm:col-span-2">
+                                    <legend class="font-medium mb-2">Opsi yang dihitung dalam penawaran baru</legend>
+                                    @foreach($opsiRevisi as $opsi)
+                                        <label class="inline-flex items-center gap-2 mr-4 py-1">
+                                            <input type="checkbox" name="opsi_ids[]" value="{{ $opsi->id }}" @checked($revisiAktif->detailBiayaCustom->contains('opsi_custom_id', $opsi->id))>
+                                            {{ $opsi->nama_opsi }}
+                                        </label>
+                                    @endforeach
+                                </fieldset>
+                                        <x-ui.input name="harga_kesepakatan_total" label="Kesepakatan (kosong untuk tarif saat ini)" type="number" min="1" step="0.01" />
+                                        <x-ui.input name="catatan_khusus" label="Catatan revisi" />
+                                        <x-ui.button type="submit">Buat revisi</x-ui.button>
+                                    </form>
+                                </details>
+                            @endif
+                        @endcan
+                    </div>
+                    @if($dapatDirevisi && !$dikembalikan && $punyaDesain && auth()->user()->can('update', $penjualan))
                         <div class="mt-4 pt-3 border-t border-[#E5E7EB]" x-data="{ showUploadRevisi: false }">
                             <button type="button" x-on:click="showUploadRevisi = !showUploadRevisi" class="text-xs font-semibold text-[#333E5B] hover:underline">
                                 + Unggah Revisi Desain Baru
@@ -222,7 +295,8 @@
                 <x-ui.table :headers="['No. Bayar', 'Tanggal', 'Jenis & Metode', 'Nominal', 'Status', 'Validasi']">
                     @forelse($penjualan->pembayaran as $bayar)
                         <tr>
-                            <td class="px-4 py-3 font-medium">{{ $bayar->nomor_pembayaran }}</td>
+                            <td class="px-4 py-3 font-medium">{{ $bayar->nomor_pembayaran }}<p class="text-xs">Dicatat {{ $bayar->pencatat?->name }} · Pemeriksa {{ $bayar->verifikator?->name ?? '—' }}</p>
+                            @if($bayar->bukti_path)<x-ui.berkas jenis="pembayaran" :id="$bayar->id" :path="$bayar->bukti_path" label="Bukti pembayaran" compact />@endif</td>
                             <td class="px-4 py-3">{{ $bayar->tanggal_bayar?->format('d/m/Y') }}</td>
                             <td class="px-4 py-3 text-xs uppercase">{{ $bayar->jenis_pembayaran }} • {{ $bayar->metode_pembayaran }}</td>
                             <td class="px-4 py-3 font-semibold">Rp {{ number_format((float) $bayar->nominal, 0, ',', '.') }}</td>
@@ -233,10 +307,11 @@
                             </td>
                             <td class="px-4 py-3">
                                 @if($bayar->status_verifikasi === 'menunggu_verifikasi' && auth()->user()->can('verify-payment'))
-                                    <form method="POST" action="{{ route('penjualan.pembayaran.verify', $bayar) }}">
+                                    <form data-confirm="Simpan keputusan pembayaran ini?" method="POST" action="{{ route('penjualan.pembayaran.verify', $bayar) }}">
                                         @csrf
-                                        <input type="hidden" name="status_verifikasi" value="tervalidasi">
-                                        <x-ui.button type="submit" size="sm" variant="primary">Validasi</x-ui.button>
+                                        <x-ui.input label="Catatan verifikasi" name="catatan" />
+                                        <x-ui.button type="submit" name="status_verifikasi" value="tervalidasi" size="sm">Validasi</x-ui.button>
+                                        <x-ui.button type="submit" name="status_verifikasi" value="ditolak" size="sm" variant="secondary">Tolak</x-ui.button>
                                     </form>
                                 @else
                                     <span class="text-xs text-[#6B7280]">{{ $bayar->verifikator?->name ?? '-' }}</span>
@@ -253,9 +328,11 @@
                         <form method="POST" action="{{ route('penjualan.pembayaran.store', $penjualan) }}" enctype="multipart/form-data" class="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
                             @csrf
                             <x-ui.input label="Tanggal" name="tanggal_bayar" type="date" :value="now()->toDateString()" required />
-                            <x-ui.input label="Nominal (Rp)" name="nominal" type="number" required />
+                            <input type="hidden" name="saldo_sebelum" value="{{ round($penjualan->total_harga - $pembayaranTercatat,2) }}">
+                            <x-ui.input label="Nominal (Rp)" name="nominal" type="number" min="1" step="0.01" :max="max(0,round($penjualan->total_harga - $pembayaranTercatat,2))" required />
                             <x-ui.select label="Metode" name="metode_pembayaran" :options="['transfer' => 'Transfer', 'tunai' => 'Tunai', 'qris' => 'QRIS']" required />
                             <x-ui.select label="Jenis" name="jenis_pembayaran" :options="['dp' => 'DP', 'termin' => 'Termin', 'pelunasan' => 'Pelunasan']" required />
+                            <x-ui.input label="Bukti pembayaran (maks. 4 MB)" name="bukti_file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" />
                             <x-ui.button type="submit" variant="primary">Catat Bayar</x-ui.button>
                         </form>
                     </div>
@@ -289,8 +366,15 @@
                                     <dt class="text-[#6B7280]">Permintaan Produksi & SPK</dt>
                                     <dd class="font-semibold mt-0.5">
                                         {{ $req->nomor_permintaan }}
+                                        · {{ ucfirst(str_replace('_',' ', $req->status)) }} {{ $req->catatan_validasi }}
                                         @if($req->spkProduksi)
-                                            → {{ $req->spkProduksi->nomor_spk }} ({{ $req->spkProduksi->status->label() }})
+                                        → @if(auth()->user()->hasRole(\App\Enums\RoleCode::PIMPINAN))
+                                            <a class="underline" href="{{ route('produksi.spk.show',$req->spkProduksi) }}">{{ $req->spkProduksi->nomor_spk }}</a>
+                                        @else
+                                            {{ $req->spkProduksi->nomor_spk }}
+                                        @endif
+                                        ({{ $req->spkProduksi->status->label() }})
+                                        <p class="font-normal">Lolos akhir {{ $req->spkProduksi->jumlah_selesai_baik }} / {{ $req->spkProduksi->jumlah_target }} pcs</p>
                                         @endif
                                     </dd>
                                 </div>

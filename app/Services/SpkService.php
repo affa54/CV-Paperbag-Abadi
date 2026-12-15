@@ -35,7 +35,12 @@ class SpkService
             if (! in_array($decision, ['disetujui', 'dikembalikan', 'ditolak'], true)) {
                 throw new RuntimeException('Keputusan validasi tidak valid.');
             }
-
+            if ($decision !== 'disetujui' && blank($catatan)) {
+                throw new RuntimeException('Berikan alasan pengembalian atau penolakan.');
+            }
+            if ($decision === 'disetujui' && ! $locked->revisiCustom?->desainSah()) {
+                throw new RuntimeException('Desain dan bukti persetujuan wajib tersedia.');
+            }
             $locked->update([
                 'status' => $decision,
                 'catatan_validasi' => $catatan,
@@ -45,7 +50,7 @@ class SpkService
 
             $penjualan = $locked->detailPenjualan->penjualan;
             if ($decision === 'dikembalikan') {
-                $penjualan->update(['status' => StatusPenjualan::MENUNGGU_PERSETUJUAN_PELANGGAN]);
+                $penjualan->update(['status' => StatusPenjualan::MENUNGGU_PERSETUJUAN_PELANGGAN, 'disahkan_at' => null, 'disahkan_oleh' => null]);
                 StatusHistoryLogger::record($penjualan, $penjualan->nomor_penjualan, null, StatusPenjualan::MENUNGGU_PERSETUJUAN_PELANGGAN->value, "Produksi mengembalikan spesifikasi ke Penjualan: {$catatan}", $actor);
             }
 
@@ -79,7 +84,11 @@ class SpkService
 
             $revisi = $lockedPermintaan->revisiCustom;
             $penjualan = $lockedPermintaan->detailPenjualan->penjualan;
-
+            $penjualan = $penjualan->newQuery()->lockForUpdate()->findOrFail($penjualan->id);
+            if (! $penjualan->canIssueReceipt() || ! $revisi?->desainSah() || $revisi->detail_penjualan_id !== $lockedPermintaan->detail_penjualan_id ||
+                $lockedPermintaan->detailPenjualan->permintaanProduksi()->whereHas('spkProduksi')->exists()) {
+                throw new RuntimeException('Periksa pengesahan penjualan, acuan desain dan SPK yang sudah terbit.');
+            }
             $specSummary = "{$revisi->jenis_produk} | {$revisi->panjang_cm}x{$revisi->lebar_cm}x{$revisi->tinggi_cm} cm | Bahan: {$revisi->spesifikasi_bahan} | Warna: ".($revisi->warna ?? '-').' | Cetak: '.($revisi->cetakan ?? 'Tanpa Cetak').' | Tali: '.($revisi->tali ?? '-').' | Finishing: '.($revisi->finishing ?? '-');
 
             $spk = SpkProduksi::create([
@@ -119,6 +128,9 @@ class SpkService
     public function issueSpkRestock(Produk $produk, array $data, array $tahapIds, User $actor): SpkProduksi
     {
         return DB::transaction(function () use ($produk, $data, $tahapIds, $actor) {
+            if (! $produk->is_active || $produk->jenis_produk !== 'ready_stock' || $data['jumlah_target'] < 1) {
+                throw new RuntimeException('Restock memerlukan produk Ready Stock aktif dan target positif.');
+            }
             $specSummary = "{$produk->nama} ({$produk->kode_produk}) | {$produk->ukuran_teks} | Bahan: {$produk->bahan_utama} {$produk->gramatur} | Tali: ".($produk->jenis_tali_default ?? '-').' | Finishing: '.($produk->finishing_default ?? '-');
 
             $spk = SpkProduksi::create([
@@ -153,7 +165,7 @@ class SpkService
      */
     protected function attachRouteStages(SpkProduksi $spk, array $tahapIds): void
     {
-        $praPacking = TahapProduksi::query()->where('kode_tahap', 'PRA_PACKING')->first();
+        $praPacking = TahapProduksi::where('is_active', true)->where('titik_qc_kode', 'qc_pra_packing')->firstOrFail();
         $ids = collect($tahapIds)->map(fn ($id) => (int) $id)->filter()->unique()->values();
 
         if ($praPacking && ! $ids->contains($praPacking->id)) {
@@ -161,12 +173,13 @@ class SpkService
         }
 
         $stages = TahapProduksi::query()
+            ->where('is_active', true)
             ->whereIn('id', $ids->all())
             ->orderBy('urutan_default')
             ->get();
 
-        if ($stages->isEmpty()) {
-            $stages = TahapProduksi::query()->where('is_active', true)->orderBy('urutan_default')->get();
+        if ($stages->count() !== $ids->count()) {
+            throw new RuntimeException('Rute memuat tahap yang tidak aktif.');
         }
 
         $order = 1;
@@ -192,6 +205,9 @@ class SpkService
     public function assignOperators(SpkTahap $tahap, array $operatorIds, ?string $catatan, User $actor): void
     {
         DB::transaction(function () use ($tahap, $operatorIds, $catatan, $actor) {
+            $tahap = SpkTahap::lockForUpdate()->findOrFail($tahap->id);
+            $tahap->spkProduksi->ensureOpen();
+            app(SchedulingService::class)->checkOperators($tahap, $operatorIds, $tahap->jadwal_mulai, $tahap->jadwal_selesai);
             foreach (array_unique(array_filter($operatorIds)) as $operatorId) {
                 PenugasanOperator::query()->updateOrCreate(
                     ['spk_tahap_id' => $tahap->id, 'operator_id' => (int) $operatorId],
@@ -236,7 +252,7 @@ class SpkService
 
             $reworkTerbuka = Rework::query()
                 ->whereIn('spk_tahap_id', $locked->tahapan->pluck('id'))
-                ->whereNotIn('status', ['selesai_lolos', 'rusak_permanen'])
+                ->whereNotIn('status', ['selesai_lolos', 'rusak_permanen', 'diteruskan'])
                 ->exists();
 
             if ($reworkTerbuka) {
@@ -261,7 +277,10 @@ class SpkService
             if ($serahTerimaMenunggu) {
                 throw new RuntimeException('Masih terdapat dokumen serah terima yang belum dikonfirmasi penerimaannya oleh Gudang.');
             }
-
+            if ($locked->jumlah_selesai_baik + $locked->jumlah_rusak_permanen !== $locked->jumlah_target ||
+                $locked->pengajuanQc()->where('status','!=','selesai')->exists()) {
+                throw new RuntimeException('Seluruh target harus direkonsiliasi dan antrean QC diselesaikan.');
+            }
             $locked->update([
                 'status' => StatusSpk::DITUTUP,
                 'ditutup_oleh' => $actor->id,

@@ -32,7 +32,7 @@
 
                 <x-ui.input
                     label="Email Pegawai"
-                    name="email"
+                    name="email" id="email" autocomplete="username"
                     type="email"
                     placeholder="nama@paperbagabadi.test"
                     required
@@ -80,12 +80,12 @@
 
         {{-- Daftar Akun Demo dari Database Seeder (Hanya tampil pada environment local) --}}
         @if($demoAccounts->isNotEmpty())
-            <x-ui.card title="Akun Demo Pengujian (8 Role)" subtitle="Klik salah satu jabatan untuk mengisi kolom email & kata sandi (password123).">
+            <x-ui.card title="Akun Demo Pengujian" subtitle="Klik salah satu jabatan untuk mengisi kolom email & kata sandi (password123).">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     @foreach($demoAccounts as $account)
                         <button
                             type="button"
-                            onclick="document.getElementById('email').value = '{{ $account->email }}'; document.getElementById('password').value = 'password123';"
+                            data-account="{{ $account->email }}" onclick="document.getElementById('email').value = this.dataset.account; document.getElementById('password').value = 'password123';"
                             class="text-left p-2.5 rounded-lg border border-[#E5E7EB] hover:border-[#333E5B] hover:bg-[#F6F7FB] transition-colors"
                         >
                             <p class="text-xs font-semibold text-[#333E5B]">{{ $account->role?->nama }}</p>

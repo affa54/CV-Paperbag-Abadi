@@ -33,7 +33,10 @@
                     </td>
                     <td class="px-4 py-3">{{ $sup->kota ?? '-' }}</td>
                     <td class="px-4 py-3 text-xs text-[#6B7280]">
-                        {{ $sup->bahanBaku->pluck('nama')->implode(', ') ?: '-' }}
+                            @forelse($sup->bahanBaku as $material)
+                                <p>{{ $material->nama }} {{ $material->pivot->is_utama ? '· Utama' : '' }}</p>
+                                <p class="text-xs">Rp {{ number_format($material->pivot->harga_estimasi,2,',','.') }} · Min. {{ $material->pivot->min_order_qty }} {{ $material->satuan?->kode }} · {{ $material->pivot->lead_time_hari }} hari</p>
+                            @empty Belum ada bahan @endforelse
                     </td>
                     <td class="px-4 py-3">
                         <x-ui.badge :variant="$sup->is_active ? 'green' : 'red'">{{ $sup->is_active ? 'Aktif' : 'Nonaktif' }}</x-ui.badge>
@@ -74,17 +77,7 @@
                     <label class="block text-sm font-medium text-[#253047]">Alamat Lengkap <span class="text-[#DC2626]">*</span></label>
                     <textarea name="alamat" rows="2" required class="w-full rounded-lg border border-[#E5E7EB] px-3.5 py-2.5 text-sm focus:border-[#333E5B] focus:outline-none"></textarea>
                 </div>
-                <div class="space-y-1.5">
-                    <label class="block text-sm font-medium text-[#253047]">Bahan yang Disediakan</label>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto border border-[#E5E7EB] rounded-lg p-3">
-                        @foreach($bahanList as $b)
-                            <label class="flex items-center gap-2 text-xs text-[#253047]">
-                                <input type="checkbox" name="bahan_ids[]" value="{{ $b->id }}" class="rounded border-[#E5E7EB] text-[#333E5B]">
-                                <span>{{ $b->nama }}</span>
-                            </label>
-                        @endforeach
-                    </div>
-                </div>
+                @include('master.supplier.pasokan', ['supplier' => null])
                 <div class="flex justify-end gap-2 pt-2">
                     <x-ui.button variant="secondary" x-on:click="$dispatch('close-modal', 'modal-tambah-supplier')">Batal</x-ui.button>
                     <x-ui.button type="submit" variant="primary">Simpan Supplier</x-ui.button>
@@ -105,12 +98,14 @@
                         <x-ui.input label="Kontak Person" name="kontak_person" :value="$sup->kontak_person" />
                         <x-ui.input label="No. Telepon" name="no_telepon" :value="$sup->no_telepon" required />
                         <x-ui.input label="Kota" name="kota" :value="$sup->kota" />
+                            <x-ui.input label="Email" name="email" type="email" :value="$sup->email" />
                         <x-ui.select label="Status" name="is_active" :selected="$sup->is_active ? '1' : '0'" :options="['1' => 'Aktif', '0' => 'Nonaktif']" required />
                     </div>
                     <div class="space-y-1.5">
                         <label class="block text-sm font-medium text-[#253047]">Alamat Lengkap <span class="text-[#DC2626]">*</span></label>
                         <textarea name="alamat" rows="2" required class="w-full rounded-lg border border-[#E5E7EB] px-3.5 py-2.5 text-sm">{{ $sup->alamat }}</textarea>
                     </div>
+                        @include('master.supplier.pasokan', ['supplier' => $sup])
                     <div class="flex justify-end gap-2 pt-2">
                         <x-ui.button variant="secondary" x-on:click="$dispatch('close-modal', 'modal-edit-supplier-{{ $sup->id }}')">Batal</x-ui.button>
                         <x-ui.button type="submit" variant="primary">Simpan Perubahan</x-ui.button>

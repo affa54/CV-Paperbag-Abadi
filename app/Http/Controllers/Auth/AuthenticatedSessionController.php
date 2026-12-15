@@ -19,6 +19,8 @@ class AuthenticatedSessionController extends Controller
             ? User::query()
                 ->with(['role', 'divisi'])
                 ->where('is_active', true)
+                ->where('email', 'like', '%@paperbagabadi.test')
+                ->whereHas('role', fn ($query) => $query->where('is_active', true))
                 ->orderBy('role_id')
                 ->get()
             : collect();

@@ -8,7 +8,8 @@
         $produkJson = $produkList->map(fn($p) => [
             'id' => $p->id,
             'nama' => $p->kode_produk.' — '.$p->nama.' ('.$p->ukuran_teks.')',
-            'harga' => (float) $p->harga_aktif,
+            'harga' => $p->hargaProduk->map->only(['min_qty','max_qty','harga_satuan']),
+            'foto' => \App\Support\PrivateFile::disk($p->foto_path) ? route('berkas', ['produk', $p->id]) : null,
             'stok' => (int) $p->stok_tersedia_live,
         ])->values();
     @endphp
@@ -18,14 +19,19 @@
         action="{{ route('penjualan.ready-stock.store') }}"
         x-data="{
             produkMap: @js($produkJson),
-            items: [{ produk_id: '', jumlah_pcs: 100 }],
+            customer: @js(old('pelanggan_id','')), address: @js(old('alamat_pelanggan_id','')),
+            items: @js(old('items', [['produk_id' => '', 'jumlah_pcs' => 100]])),
             biayaTambahan: 0,
             diskon: 0,
             findProduk(id) {
-                return this.produkMap.find(p => String(p.id) === String(id)) || { harga: 0, stok: 0 };
+                return this.produkMap.find(p => String(p.id) === String(id)) || { harga: [], stok: 0 };
+            },
+            price(row) {
+                const rule = this.findProduk(row.produk_id).harga.find(r => row.jumlah_pcs >= r.min_qty && (!r.max_qty || row.jumlah_pcs <= r.max_qty));
+                return Number(rule?.harga_satuan || 0);
             },
             subtotal() {
-                return this.items.reduce((sum, row) => sum + (this.findProduk(row.produk_id).harga * (Number(row.jumlah_pcs) || 0)), 0);
+                return this.items.reduce((sum, row) => sum + (this.price(row) * (Number(row.jumlah_pcs) || 0)), 0);
             },
             total() {
                 return Math.max(0, this.subtotal() + Number(this.biayaTambahan || 0) - Number(this.diskon || 0));
@@ -43,9 +49,11 @@
                 <x-ui.select
                     label="Pelanggan"
                     name="pelanggan_id"
+                    x-model="customer" x-on:change="address = ''"
                     :options="$pelangganList->mapWithKeys(fn($p) => [$p->id => $p->nama.' ('.$p->no_telepon.')'])->toArray()"
                     required
                 />
+                <x-ui.alamat :pelanggan="$pelangganList" />
                 <x-ui.select label="Sumber Pelayanan" name="sumber_pelayanan" :options="['whatsapp' => 'WhatsApp', 'datang_langsung' => 'Datang Langsung']" selected="whatsapp" required />
                 <x-ui.select label="Metode Penyerahan" name="metode_penyerahan" :options="['ambil_sendiri' => 'Ambil Sendiri', 'dikirim' => 'Dikirim']" selected="dikirim" required />
                 <x-ui.input label="Tanggal Transaksi" name="tanggal_transaksi" type="date" :value="now()->toDateString()" required />
@@ -72,6 +80,12 @@
                                     <option :value="p.id" x-text="p.nama + ' — Stok: ' + p.stok + ' pcs'"></option>
                                 </template>
                             </select>
+                            <div x-show="row.produk_id" class="flex items-center gap-2 mt-2 text-xs">
+                                <template x-if="findProduk(row.produk_id).foto"><img class="w-20 h-16 object-contain" loading="lazy" :alt="findProduk(row.produk_id).nama" :src="findProduk(row.produk_id).foto"></template>
+                                <span x-show="!findProduk(row.produk_id).foto">Foto belum tersedia</span>
+                                <strong x-show="!price(row)" class="text-red-700">Harga belum tersedia untuk jumlah ini.</strong>
+                                <strong x-show="row.jumlah_pcs > findProduk(row.produk_id).stok" class="text-amber-800">Stok kurang, simpan sebagai draf.</strong>
+                            </div>
                         </div>
 
                         <div class="md:col-span-2 space-y-1.5">
@@ -81,12 +95,12 @@
 
                         <div class="md:col-span-2 text-xs">
                             <p class="text-[#6B7280]">Harga Satuan</p>
-                            <p class="font-semibold text-[#253047]" x-text="rupiah(findProduk(row.produk_id).harga)"></p>
+                            <p class="font-semibold text-[#253047]" x-text="rupiah(price(row))"></p>
                         </div>
 
                         <div class="md:col-span-2 text-xs">
                             <p class="text-[#6B7280]">Subtotal</p>
-                            <p class="font-bold text-[#333E5B]" x-text="rupiah(findProduk(row.produk_id).harga * (row.jumlah_pcs || 0))"></p>
+                            <p class="font-bold text-[#333E5B]" x-text="rupiah(price(row) * (row.jumlah_pcs || 0))"></p>
                         </div>
 
                         <div class="md:col-span-1 flex justify-end">
@@ -113,7 +127,7 @@
             <x-ui.button type="submit" name="aksi" value="draf" variant="secondary" icon="save">
                 Simpan Draf
             </x-ui.button>
-            <x-ui.button type="submit" name="aksi" value="sahkan" variant="primary" icon="check-circle-2">
+            <x-ui.button type="submit" x-on:click="if (!confirm('Sahkan dan alokasikan stok untuk ' + rupiah(total()) + '?')) $event.preventDefault()" name="aksi" value="sahkan" variant="primary" icon="check-circle-2">
                 Sahkan Penjualan & Alokasikan Stok
             </x-ui.button>
         </div>

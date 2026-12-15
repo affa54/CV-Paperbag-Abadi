@@ -29,7 +29,9 @@
                                     @foreach($req->detailPermintaan as $idx => $det)
                                         @php $sisa = max(0, (float) $det->qty_diminta - (float) $det->qty_diserahkan); @endphp
                                         <tr>
-                                            <td class="p-2.5 font-medium">{{ $det->bahanBaku?->nama }}</td>
+                                            <td class="p-2.5 font-medium">{{ $det->bahanBaku?->nama }}@foreach($det->bahanBaku?->itemPersediaan?->persediaan ?? [] as $balance)
+                        <p class="text-xs font-normal">{{ $balance->lokasiPenyimpanan->nama }} · tersedia {{ $balance->stok_tersedia }} {{ $det->satuan?->kode }}</p>
+                    @endforeach</td>
                                             <td class="p-2.5 text-right">{{ $det->qty_diminta }} {{ $det->satuan?->kode }}</td>
                                             <td class="p-2.5 text-right">{{ $det->qty_diserahkan }}</td>
                                             <td class="p-2.5 text-right font-semibold">{{ $sisa }}</td>

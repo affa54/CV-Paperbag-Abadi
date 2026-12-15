@@ -37,4 +37,8 @@ class DetailPenyerahanBahan extends Model
     {
         return $this->belongsTo(Persediaan::class, 'persediaan_id');
     }
+    public function pengembalian(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(DetailPengembalianBahan::class, 'detail_penyerahan_bahan_id');
+    }
 }

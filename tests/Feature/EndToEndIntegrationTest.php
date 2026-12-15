@@ -31,7 +31,7 @@ class EndToEndIntegrationTest extends TestCase
 
     public function test_full_custom_order_from_sales_to_customer_receipt_isolated_from_ready_stock(): void
     {
-        Storage::fake('public');
+        Storage::fake('local');
 
         $adminPenjualan = User::query()->where('email', 'penjualan@paperbagabadi.test')->firstOrFail();
         $kepalaProduksi = User::query()->where('email', 'kepala.produksi@paperbagabadi.test')->firstOrFail();
@@ -59,17 +59,21 @@ class EndToEndIntegrationTest extends TestCase
             'spesifikasi_bahan' => 'Art Carton 260 gsm',
             'jumlah_pcs' => 120,
             'target_selesai' => now()->addDays(5)->toDateString(),
-        ], UploadedFile::fake()->create('desain.pdf', 100, 'application/pdf'), $adminPenjualan);
+        ], UploadedFile::fake()->createWithContent('desain.pdf', "%PDF-1.4\n%%EOF\n"), $adminPenjualan);
 
         $salesService->recordCustomerApproval($penjualan, [
+            'desain_custom_id' => $penjualan->detailPenjualan->first()->revisiAktif->desainCustom->first()->id,
+            'penawaran_harga_id' => $penjualan->penawaranHarga->first()->id,
             'kanal_persetujuan' => 'whatsapp',
             'disetujui_pada' => now(),
-        ], null, $adminPenjualan);
+        ], UploadedFile::fake()->image('bukti.jpg'), $adminPenjualan);
 
         $salesService->sahkanCustom($penjualan, $adminPenjualan);
 
         // 2. Kepala Produksi validasi permintaan & terbitkan SPK Custom
         $permintaan = $penjualan->detailPenjualan()->firstOrFail()->permintaanProduksi()->firstOrFail();
+        $this->actingAs($adminPenjualan)->post(route('penjualan.sahkan',$penjualan))->assertSessionHas('error');
+        $this->assertSame(1,$permintaan->detailPenjualan->permintaanProduksi()->count());
         $spkService->validatePermintaanCustom($permintaan, 'disetujui', 'Siap dikerjakan', $kepalaProduksi);
 
         $praPackingMaster = TahapProduksi::query()->where('kode_tahap', 'PRA_PACKING')->firstOrFail();
@@ -77,11 +81,22 @@ class EndToEndIntegrationTest extends TestCase
             'prioritas' => 'tinggi',
             'tanggal_target_selesai' => now()->addDays(4)->toDateString(),
         ], [$praPackingMaster->id], $kepalaProduksi);
+        $this->actingAs($kepalaProduksi)->post(route('produksi.permintaan.terbitkan-spk',$permintaan),[
+            'prioritas'=>'tinggi','tanggal_target_selesai'=>now()->addDays(4)->toDateString(),'tahap_ids'=>[$praPackingMaster->id],
+        ])->assertSessionHas('error');
+        $this->assertSame(1,$permintaan->spkProduksi()->count());
 
         $tahapPra = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_pra_packing');
         $spkService->assignOperators($tahapPra, [$operator->id], 'Kerjakan E2E', $kepalaProduksi);
 
+        $designUrl = route('berkas', ['desain', $permintaan->revisiCustom->desainSah()->id]);
+        foreach ([$kepalaProduksi, $operator, $stafQc] as $reader) {
+            $this->actingAs($reader)->get($designUrl)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        }
+        $this->actingAs($petugasGudang)->get($designUrl)->assertForbidden();
+
         // 3. Operator ajukan QC Pra-Packing -> Staf QC meloloskan -> Serah Terima ke Gudang
+            $tahapPra->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 120, 'qty_selesai' => 120]);
         $qcr = $qcService->submitForQc($tahapPra, 120, 'Siap QC akhir', $operator);
         $qcService->recordInspection($qcr, [
             'qty_diperiksa' => 120,
@@ -90,12 +105,17 @@ class EndToEndIntegrationTest extends TestCase
         ], null, $stafQc);
 
         $serah = $handoverService->submitHandover($spk, 'Hasil custom lengkap 120 pcs', $operator);
+        $this->actingAs($petugasGudang)->get(route('gudang.penerimaan-hasil.index'))->assertOk()->assertSee($serah->nomor_serah_terima);
 
         // 4. Petugas Gudang menerima hasil -> stok custom dialokasikan eksklusif ke penjualan sumber
         $warehouseService->confirmProductionHandover($serah, [[
             'detail_serah_terima_id' => $serah->detailSerahTerima->firstOrFail()->id,
             'qty_diterima' => 120,
         ]], 'Lengkap', $petugasGudang);
+        $this->post(route('gudang.penerimaan-hasil.confirm',$serah),['items'=>[[
+            'detail_serah_terima_id'=>$serah->detailSerahTerima->first()->id,'qty_diterima'=>120,
+        ]]])->assertSessionHas('error');
+        $this->get(route('gudang.penerimaan-hasil.index'))->assertOk()->assertSee('Diterima 120');
 
         $penjualan->refresh();
         $this->assertSame(StatusPenjualan::DIPROSES_GUDANG, $penjualan->status);
@@ -156,6 +176,38 @@ class EndToEndIntegrationTest extends TestCase
 
         $this->actingAs($pimpinan)->get(route('laporan.produksi'))->assertOk();
         $this->actingAs($pimpinan)->get(route('laporan.gudang'))->assertOk();
+
+        $filter = ['jenis'=>'ready_stock'];
+        $sales = $this->get(route('laporan.penjualan',$filter))->assertOk();
+        $this->assertNotEmpty($sales->viewData('rows'));
+        $this->assertTrue($sales->viewData('rows')->every('jenis_penjualan','ready_stock'));
+        $this->assertGreaterThan(0,$sales->viewData('total'));
+        foreach (['penjualan'=>1,'produksi'=>3,'gudang'=>3] as $module => $sheets) {
+            $params = $module === 'penjualan' ? $filter : [];
+            $pdf = $this->get(route('laporan.'.$module,$params+['export'=>'pdf']))->assertOk();
+            $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+            $excel = $this->get(route('laporan.'.$module,$params+['export'=>'excel']))->assertOk();
+            $file = tempnam(sys_get_temp_dir(),'iscp');
+            try {
+                file_put_contents($file, $excel->streamedContent());
+                $workbook = \PhpOffice\PhpSpreadsheet\IOFactory::load($file);
+                $this->assertSame($sheets,$workbook->getSheetCount());
+                if ($module === 'penjualan') {
+                    $rows = $workbook->getSheet(0)->toArray();
+                    $total = array_pop($rows);
+                    $this->assertSame((float)$sales->viewData('total'),(float)$total[5]);
+                    $this->assertSame((float)$sales->viewData('verified'),(float)$total[6]);
+                    $this->assertSame($sales->viewData('rows')->pluck('nomor_penjualan')->all(),array_column(array_slice($rows,4),0));
+                }
+            } finally {
+                unlink($file);
+            }
+        }
+        $this->get(route('laporan.penjualan',['sampai'=>'1900-01-01']))->assertOk()
+            ->assertViewHas('rows',fn($rows)=>$rows->isEmpty())->assertViewHas('total',0);
+        $this->get(route('laporan.gudang',['dari'=>'2026-03-01','sampai'=>'2026-01-01']))->assertSessionHasErrors('sampai');
+        $operator = User::where('email','operator@paperbagabadi.test')->firstOrFail();
+        $this->actingAs($operator)->get(route('laporan.penjualan',['export'=>'excel']))->assertForbidden();
     }
 
     public function test_all_module_pages_render_cleanly_for_authorized_roles(): void

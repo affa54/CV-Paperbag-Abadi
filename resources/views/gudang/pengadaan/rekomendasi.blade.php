@@ -6,7 +6,7 @@
 >
     <div class="space-y-6">
         <x-ui.card title="Rekomendasi Pengadaan Bahan Baku (Untuk Kepala Gudang)" :padding="false">
-            <x-ui.table :headers="['Kode', 'Nama Bahan', 'Stok Tersedia', 'Minimum', 'Kebutuhan SPK Aktif', 'Lead Time', 'Saran Pembelian']">
+            <x-ui.table :headers="['Kode', 'Nama Bahan', 'Stok Tersedia', 'Minimum', 'Sisa kebutuhan SPK', 'PO terbuka', 'Lead Time', 'Saran Pembelian']">
                 @forelse($rekomendasiBahan as $b)
                     <tr>
                         <td class="px-4 py-3 font-medium">{{ $b->kode_bahan }}</td>
@@ -14,11 +14,12 @@
                         <td class="px-4 py-3 text-[#DC2626] font-semibold">{{ number_format((float) $b->stok_tersedia_live, 2, ',', '.') }} {{ $b->satuan?->kode }}</td>
                         <td class="px-4 py-3">{{ number_format((float) $b->stok_minimum, 2, ',', '.') }}</td>
                         <td class="px-4 py-3">{{ number_format((float) $b->kebutuhan_spk_live, 2, ',', '.') }}</td>
+                        <td class="px-4 py-3">{{ number_format($b->po_terbuka,2,',','.') }}</td>
                         <td class="px-4 py-3">{{ $b->lead_time_hari }} hari</td>
                         <td class="px-4 py-3 font-bold text-[#333E5B]">{{ number_format((float) $b->saran_beli, 2, ',', '.') }} {{ $b->satuan?->kode }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="7"><x-ui.empty-state icon="check-circle-2" title="Seluruh stok bahan baku mencukupi" /></td></tr>
+                    <tr><td colspan="8"><x-ui.empty-state icon="check-circle-2" title="Seluruh stok bahan baku mencukupi" /></td></tr>
                 @endforelse
             </x-ui.table>
         </x-ui.card>

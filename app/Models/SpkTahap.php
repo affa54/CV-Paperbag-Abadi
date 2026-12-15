@@ -79,4 +79,20 @@ class SpkTahap extends Model
     {
         return $this->hasMany(Rework::class, 'spk_tahap_id');
     }
+    public function sisaPekerjaan(): int
+    {
+        $previous = self::query()->where('spk_produksi_id', $this->spk_produksi_id)->where('urutan', '<', $this->urutan)
+            ->where('wajib_qc', true)->orderByDesc('urutan')->first();
+        $limit = $previous?->qty_lolos_qc ?? $this->target_qty;
+
+        return max(0, $limit - $this->progresProduksi()->sum('qty_selesai'));
+    }
+
+    public function siapQc(User $operator): int
+    {
+        $done = $this->progresProduksi()->where('operator_id', $operator->id)->sum('qty_selesai');
+        $submitted = $this->pengajuanQc()->where('jenis_pengajuan','awal')->where('diajukan_oleh', $operator->id)->sum('qty_diajukan');
+
+        return max(0, $done - $submitted);
+    }
 }

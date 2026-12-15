@@ -34,7 +34,7 @@ class SupplierController extends Controller
 
         return view('master.supplier.index', [
             'suppliers' => $suppliers,
-            'bahanList' => BahanBaku::query()->where('is_active', true)->orderBy('nama')->get(),
+            'bahanList' => BahanBaku::with('satuan')->orderBy('nama')->get(),
             'search' => $search,
         ]);
     }
@@ -53,9 +53,14 @@ class SupplierController extends Controller
             'email' => ['nullable', 'email', 'max:150'],
             'bahan_ids' => ['nullable', 'array'],
             'bahan_ids.*' => ['exists:bahan_baku,id'],
-            'lead_time_hari' => ['nullable', 'integer', 'min:0'],
+            'pasokan' => ['nullable','array'],
+            'pasokan.*.harga_estimasi' => ['nullable','numeric','min:0'],
+            'pasokan.*.min_order_qty' => ['nullable','numeric','min:0'],
+            'pasokan.*.lead_time_hari' => ['nullable','integer','min:0'],
+            'pasokan.*.is_utama' => ['nullable','boolean'],
         ]);
 
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($validated,$request) {
         $supplier = Supplier::create([
             'kode_supplier' => strtoupper(trim($validated['kode_supplier'])),
             'nama' => $validated['nama'],
@@ -67,21 +72,12 @@ class SupplierController extends Controller
             'is_active' => true,
         ]);
 
-        if (! empty($validated['bahan_ids'])) {
-            $syncData = [];
-            foreach ($validated['bahan_ids'] as $bahanId) {
-                $syncData[$bahanId] = [
-                    'lead_time_hari' => (int) ($validated['lead_time_hari'] ?? 3),
-                    'harga_estimasi' => 0,
-                    'min_order_qty' => 1,
-                ];
-            }
-            $supplier->bahanBaku()->sync($syncData);
-        }
+            $this->syncPasokan($supplier,$validated);
 
         AuditLogger::record('create_supplier', $request->user(), $supplier, $supplier->kode_supplier, null, $supplier->only(['kode_supplier', 'nama']), $request);
 
         return back()->with('status', "Supplier {$supplier->nama} berhasil ditambahkan.");
+        });
     }
 
     public function update(Request $request, Supplier $supplier): RedirectResponse
@@ -99,8 +95,14 @@ class SupplierController extends Controller
             'is_active' => ['required', 'boolean'],
             'bahan_ids' => ['nullable', 'array'],
             'bahan_ids.*' => ['exists:bahan_baku,id'],
+            'pasokan' => ['nullable','array'],
+            'pasokan.*.harga_estimasi' => ['nullable','numeric','min:0'],
+            'pasokan.*.min_order_qty' => ['nullable','numeric','min:0'],
+            'pasokan.*.lead_time_hari' => ['nullable','integer','min:0'],
+            'pasokan.*.is_utama' => ['nullable','boolean'],
         ]);
 
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($supplier,$validated,$request) {
         $supplier->update([
             'kode_supplier' => strtoupper(trim($validated['kode_supplier'])),
             'nama' => $validated['nama'],
@@ -112,12 +114,27 @@ class SupplierController extends Controller
             'is_active' => (bool) $validated['is_active'],
         ]);
 
-        if (array_key_exists('bahan_ids', $validated)) {
-            $supplier->bahanBaku()->sync($validated['bahan_ids'] ?? []);
-        }
+            if (isset($validated['pasokan']) || isset($validated['bahan_ids'])) {
+                $this->syncPasokan($supplier,$validated);
+            }
 
         AuditLogger::record('update_supplier', $request->user(), $supplier, $supplier->kode_supplier, null, $supplier->only(['kode_supplier', 'nama', 'is_active']), $request);
 
         return back()->with('status', "Data supplier {$supplier->nama} berhasil diperbarui.");
+        });
+    }
+    private function syncPasokan(Supplier $supplier, array $data): void
+    {
+        $rows = [];
+        foreach ($data['bahan_ids'] ?? [] as $id) {
+            $attributes = $data['pasokan'][$id] ?? [];
+            $rows[$id] = [
+                'harga_estimasi' => $attributes['harga_estimasi'] ?? 0,
+                'lead_time_hari' => $attributes['lead_time_hari'] ?? 0,
+                'min_order_qty' => $attributes['min_order_qty'] ?? 1,
+                'is_utama' => $attributes['is_utama'] ?? false,
+            ];
+        }
+        $supplier->bahanBaku()->sync($rows);
     }
 }

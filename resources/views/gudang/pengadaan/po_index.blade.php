@@ -13,7 +13,12 @@
                     <td class="px-4 py-3">{{ $po->supplier?->nama }}</td>
                     <td class="px-4 py-3">{{ $po->tanggal_po?->format('d/m/Y') }}</td>
                     <td class="px-4 py-3">{{ $po->eta?->format('d/m/Y') ?? '-' }}</td>
-                    <td class="px-4 py-3 font-semibold">Rp {{ number_format((float) $po->total_nilai, 0, ',', '.') }}</td>
+                    <td class="px-4 py-3 font-semibold">Rp {{ number_format((float) $po->total_nilai, 0, ',', '.') }}<details class="mt-2 text-xs font-normal"><summary>Rincian dan penerimaan</summary>
+                        @foreach($po->detailPo as $line)
+                            <p>{{ $line->bahanBaku->nama }} · {{ $line->qty_dipesan }} × Rp {{ number_format($line->harga_satuan,2,',','.') }} = Rp {{ number_format($line->subtotal,2,',','.') }} · Lolos {{ $line->qty_diterima_lolos }} · Sisa {{ $line->qty_dipesan - $line->qty_diterima_lolos }} {{ $line->satuan->kode }}</p>
+                        @endforeach
+                        @foreach($po->penerimaanSupplier as $receipt)<p>{{ $receipt->nomor_penerimaan }} · {{ $receipt->tanggal_terima?->format('d/m/Y') }} · {{ $receipt->penerima?->name }} · {{ $receipt->status }}</p>@endforeach
+                    </details></td>
                     <td class="px-4 py-3"><x-ui.badge :variant="$po->status->badgeVariant()">{{ $po->status->label() }}</x-ui.badge></td>
                     <td class="px-4 py-3">
                         @if(auth()->user()->hasRole(\App\Enums\RoleCode::KEPALA_GUDANG, \App\Enums\RoleCode::ASISTEN_PIMPINAN, \App\Enums\RoleCode::PIMPINAN))

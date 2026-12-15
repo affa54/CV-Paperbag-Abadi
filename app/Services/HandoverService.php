@@ -36,11 +36,15 @@ class HandoverService
             if (! $praPacking || $praPacking->qty_lolos_qc <= 0) {
                 throw new RuntimeException('Produk wajib lolos QC Pra-Packing sebelum diserahkan ke Gudang.');
             }
-
+            abort_unless($actor->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI) || $praPacking->penugasanOperator()->where('operator_id', $actor->id)->exists(), 403);
+            $lockedSpk->ensureOpen();
+            if ($lockedSpk->pengajuanQc()->where('status', '!=', 'selesai')->exists()) {
+                throw new RuntimeException('Masih ada antrean QC yang belum selesai.');
+            }
             $tahapIds = $lockedSpk->tahapan->pluck('id');
             $reworkBelumSelesai = Rework::query()
                 ->whereIn('spk_tahap_id', $tahapIds)
-                ->whereNotIn('status', ['selesai_lolos', 'rusak_permanen'])
+                ->whereNotIn('status', ['selesai_lolos', 'rusak_permanen', 'diteruskan'])
                 ->exists();
 
             if ($reworkBelumSelesai) {
@@ -118,6 +122,7 @@ class HandoverService
     public function requestMaterialReturn(SpkProduksi $spk, array $items, ?string $catatan, User $actor): PengembalianBahan
     {
         return DB::transaction(function () use ($spk, $items, $catatan, $actor) {
+            abort_unless($actor->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI) || $spk->ditugaskanKe($actor), 403);
             $pengembalian = PengembalianBahan::create([
                 'nomor_pengembalian' => DocumentNumberGenerator::next('pengembalian_bahan', 'nomor_pengembalian', 'KMB'),
                 'spk_produksi_id' => $spk->id,
@@ -135,9 +140,12 @@ class HandoverService
 
                 $detailSerah = DetailPenyerahanBahan::query()
                     ->with('persediaan.itemPersediaan')
+                    ->whereHas('penyerahanBahan.permintaanBahan', fn ($q) => $q->where('spk_produksi_id', $spk->id))
+                    ->lockForUpdate()
                     ->findOrFail($row['detail_penyerahan_bahan_id']);
 
-                if ($qty > (float) $detailSerah->qty_diserahkan) {
+                $returned = DetailPengembalianBahan::where('detail_penyerahan_bahan_id', $detailSerah->id)->sum('qty_diajukan');
+                if (round($qty + $returned, 4) > (float) $detailSerah->qty_diserahkan) {
                     throw new RuntimeException('Jumlah pengembalian melebihi jumlah bahan yang pernah diserahkan.');
                 }
 

@@ -28,8 +28,7 @@ class LaporanController extends Controller
     {
         abort_unless(auth()->user()->hasRole(RoleCode::PIMPINAN, RoleCode::ASISTEN_PIMPINAN, RoleCode::ADMIN_PENJUALAN), 403);
 
-        $dari = (string) $request->string('dari');
-        $sampai = (string) $request->string('sampai');
+        [$dari, $sampai] = $this->period($request);
         $jenis = (string) $request->string('jenis');
         $pelangganId = $request->integer('pelanggan_id');
 
@@ -43,52 +42,31 @@ class LaporanController extends Controller
 
         $rows = $query->get();
 
-        if ($request->string('export')->toString() === 'excel') {
-            return SpreadsheetExporter::download(
-                'Laporan-Penjualan.xlsx',
-                'Laporan Penjualan',
-                ['Nomor Penjualan', 'Tanggal', 'Pelanggan', 'Jenis', 'Status', 'Total Transaksi', 'Pembayaran Tervalidasi'],
-                $rows->map(fn ($r) => [
-                    $r->nomor_penjualan,
-                    $r->tanggal_transaksi?->format('d/m/Y'),
-                    $r->pelanggan?->nama,
-                    $r->jenis_penjualan === 'custom' ? 'Custom' : 'Ready Stock',
-                    $r->status->label(),
-                    (float) $r->total_harga,
-                    (float) $r->pembayaran->where('status_verifikasi', 'tervalidasi')->sum('nominal'),
-                ])->all(),
-            );
-        }
+        $confirmed = $rows->filter(fn ($row) => $row->canIssueReceipt());
+        $total = $confirmed->sum('total_harga');
+        $verified = $confirmed->sum(fn ($row) => $row->verifiedTotal());
+        if ($request->filled('export')) {
+            $list = $rows->map(fn ($row) => [
+                $row->nomor_penjualan, $row->tanggal_transaksi->format('d/m/Y'), $row->pelanggan->nama,
+                $row->jenis_penjualan === 'custom' ? 'Custom' : 'Ready Stock', $row->status->label(),
+                (float) $row->total_harga, $row->verifiedTotal(),
+            ])->all();
+            $list[] = ['Total transaksi sah', '', '', '', '', $total, $verified];
 
-        if ($request->string('export')->toString() === 'pdf') {
-            $pdf = Pdf::loadView('pdf.laporan', [
-                'judul' => 'Laporan Penjualan CV Paperbag Abadi',
-                'headers' => ['Nomor', 'Tanggal', 'Pelanggan', 'Jenis', 'Status', 'Total', 'Tervalidasi'],
-                'rows' => $rows->map(fn ($r) => [
-                    $r->nomor_penjualan,
-                    $r->tanggal_transaksi?->format('d/m/Y'),
-                    $r->pelanggan?->nama,
-                    $r->jenis_penjualan === 'custom' ? 'Custom' : 'Ready Stock',
-                    $r->status->label(),
-                    'Rp '.number_format((float) $r->total_harga, 0, ',', '.'),
-                    'Rp '.number_format((float) $r->pembayaran->where('status_verifikasi', 'tervalidasi')->sum('nominal'), 0, ',', '.'),
-                ])->all(),
+            return $this->export($request, 'Penjualan', [
+                'Penjualan' => [['Nomor', 'Tanggal', 'Pelanggan', 'Jenis', 'Status','Total (Rp)', 'Tervalidasi (Rp)'], $list],
             ]);
-
-            return $pdf->download('Laporan-Penjualan.pdf');
         }
-
         $pelangganList = Pelanggan::query()->orderBy('nama')->get();
 
-        return view('laporan.penjualan', compact('rows', 'pelangganList', 'dari', 'sampai', 'jenis', 'pelangganId'));
+        return view('laporan.penjualan', compact('total', 'verified', 'rows', 'pelangganList', 'dari', 'sampai', 'jenis', 'pelangganId'));
     }
 
     public function produksi(Request $request): View|Response|StreamedResponse
     {
         abort_unless(auth()->user()->hasRole(RoleCode::PIMPINAN, RoleCode::ASISTEN_PIMPINAN, RoleCode::KEPALA_PRODUKSI), 403);
 
-        $dari = (string) $request->string('dari');
-        $sampai = (string) $request->string('sampai');
+        [$dari, $sampai] = $this->period($request);
 
         $spkRows = SpkProduksi::query()
             ->with(['serahTerimaProduksi.detailSerahTerima'])
@@ -98,62 +76,41 @@ class LaporanController extends Controller
             ->get();
 
         $qcAgg = PemeriksaanQc::query()
+            ->whereHas('pengajuanQc', fn ($q) => $q->whereIn('spk_produksi_id', $spkRows->modelKeys()))
             ->selectRaw('COALESCE(SUM(qty_diperiksa), 0) as diperiksa, COALESCE(SUM(qty_lolos), 0) as lolos, COALESCE(SUM(qty_gagal), 0) as gagal')
             ->first();
 
         $ringkasan = [
             'spk_custom' => $spkRows->where('jenis_spk', 'custom')->count(),
             'spk_restock' => $spkRows->where('jenis_spk', 'restock')->count(),
-            'total_rework' => Rework::query()->count(),
-            'total_rusak_permanen' => (int) RusakPermanen::query()->where('status', 'disetujui')->sum('qty_rusak'),
+            'total_rework' => Rework::whereHas('spkTahap', fn ($q) => $q->whereIn('spk_produksi_id', $spkRows->modelKeys()))->count(),
+            'total_rusak_permanen' => $spkRows->sum('jumlah_rusak_permanen'),
             'qc_diperiksa' => (int) ($qcAgg->diperiksa ?? 0),
             'qc_gagal' => (int) ($qcAgg->gagal ?? 0),
         ];
 
         $cacatRingkasan = DetailCacatQc::query()
+            ->whereHas('pemeriksaanQc.pengajuanQc', fn ($q) => $q->whereIn('spk_produksi_id', $spkRows->modelKeys()))
             ->with('kategoriCacat')
             ->selectRaw('kategori_cacat_id, SUM(qty_cacat) as total_cacat')
             ->groupBy('kategori_cacat_id')
             ->get();
 
-        if ($request->string('export')->toString() === 'excel') {
-            return SpreadsheetExporter::download(
-                'Laporan-Produksi.xlsx',
-                'Laporan Produksi & QC',
-                ['Nomor SPK', 'Jenis', 'Produk', 'Target', 'Hasil Baik', 'Rusak Permanen', 'Diterima Gudang', 'Tenggat', 'Status'],
-                $spkRows->map(fn ($s) => [
-                    $s->nomor_spk,
-                    strtoupper($s->jenis_spk),
-                    $s->nama_produk_snapshot,
-                    $s->jumlah_target,
-                    $s->jumlah_selesai_baik,
-                    $s->jumlah_rusak_permanen,
-                    $s->serahTerimaProduksi->sum(fn ($st) => $st->detailSerahTerima->sum('qty_diterima')),
-                    $s->tanggal_target_selesai?->format('d/m/Y'),
-                    $s->status->label(),
-                ])->all(),
-            );
-        }
-
-        if ($request->string('export')->toString() === 'pdf') {
-            $pdf = Pdf::loadView('pdf.laporan', [
-                'judul' => 'Laporan Produksi & QC CV Paperbag Abadi',
-                'headers' => ['No. SPK', 'Jenis', 'Produk', 'Target', 'Baik', 'Rusak', 'Tenggat', 'Status'],
-                'rows' => $spkRows->map(fn ($s) => [
-                    $s->nomor_spk,
-                    strtoupper($s->jenis_spk),
-                    $s->nama_produk_snapshot,
-                    $s->jumlah_target,
-                    $s->jumlah_selesai_baik,
-                    $s->jumlah_rusak_permanen,
-                    $s->tanggal_target_selesai?->format('d/m/Y'),
-                    $s->status->label(),
-                ])->all(),
+        if ($request->filled('export')) {
+            return $this->export($request, 'Produksi', [
+                'Produksi' => [
+                    ['Nomor SPK', 'Jenis', 'Produk', 'Target', 'Hasil Baik', 'Rusak Permanen', 'Diterima Gudang', 'Tenggat', 'Status'],
+                    $spkRows->map(fn ($s) => [
+                        $s->nomor_spk, strtoupper($s->jenis_spk), $s->nama_produk_snapshot, $s->jumlah_target,
+                        $s->jumlah_selesai_baik, $s->jumlah_rusak_permanen,
+                        $s->serahTerimaProduksi->sum(fn ($st) => $st->detailSerahTerima->sum('qty_diterima')),
+                        $s->tanggal_target_selesai?->format('d/m/Y'), $s->status->label(),
+                    ])->all(),
+                ],
+                'QC untuk SPK terpilih' => [['Indikator','Jumlah'], collect($ringkasan)->map(fn ($value,$key) => [str_replace('_',' ',$key), $value])->values()->all()],
+                'Cacat' => [['Kategori','Unit gagal'], $cacatRingkasan->map(fn ($row) => [$row->kategoriCacat->nama, (int) $row->total_cacat])->all()],
             ]);
-
-            return $pdf->download('Laporan-Produksi.pdf');
         }
-
         return view('laporan.produksi', compact('spkRows', 'ringkasan', 'cacatRingkasan', 'dari', 'sampai'));
     }
 
@@ -161,11 +118,10 @@ class LaporanController extends Controller
     {
         abort_unless(auth()->user()->hasRole(RoleCode::PIMPINAN, RoleCode::ASISTEN_PIMPINAN, RoleCode::KEPALA_GUDANG), 403);
 
-        $dari = (string) $request->string('dari');
-        $sampai = (string) $request->string('sampai');
+        [$dari, $sampai] = $this->period($request);
 
         $persediaan = Persediaan::query()
-            ->with(['itemPersediaan.bahanBaku', 'itemPersediaan.produk', 'itemPersediaan.satuan', 'lokasiPenyimpanan'])
+            ->with(['itemPersediaan.bahanBaku', 'itemPersediaan.produk', 'itemPersediaan.satuan', 'itemPersediaan.detailPenjualan.penjualan', 'lokasiPenyimpanan'])
             ->get();
 
         $mutasi = MutasiStok::query()
@@ -173,58 +129,64 @@ class LaporanController extends Controller
             ->when($dari !== '', fn ($q) => $q->whereDate('created_at', '>=', $dari))
             ->when($sampai !== '', fn ($q) => $q->whereDate('created_at', '<=', $sampai))
             ->orderByDesc('id')
-            ->limit(100)
+
             ->get();
 
-        $prCount = PurchaseRequisition::query()->count();
-        $poList = PurchaseOrder::query()->with('supplier')->latest()->limit(20)->get();
-
-        if ($request->string('export')->toString() === 'excel') {
-            return SpreadsheetExporter::download(
-                'Laporan-Gudang-Persediaan.xlsx',
-                'Laporan Persediaan & Mutasi Gudang',
-                ['Kode Item', 'Nama Item', 'Jenis', 'Lokasi', 'Stok Fisik', 'Layak', 'Teralokasi', 'Tersedia', 'Karantina'],
-                $persediaan->map(function ($p) {
-                    $item = $p->itemPersediaan;
-                    $nama = $item?->bahanBaku?->nama ?? $item?->produk?->nama ?? $item?->kode_item;
-                    return [
-                        $item?->kode_item,
-                        $nama,
-                        $item?->jenis_item,
-                        $p->lokasiPenyimpanan?->nama,
-                        (float) $p->stok_fisik,
-                        (float) $p->stok_layak,
-                        (float) $p->stok_teralokasi,
-                        $p->stok_tersedia,
-                        (float) $p->stok_karantina,
-                    ];
-                })->all(),
-            );
-        }
-
-        if ($request->string('export')->toString() === 'pdf') {
-            $pdf = Pdf::loadView('pdf.laporan', [
-                'judul' => 'Laporan Persediaan Gudang CV Paperbag Abadi',
-                'headers' => ['Kode', 'Nama Item', 'Lokasi', 'Fisik', 'Layak', 'Teralokasi', 'Tersedia', 'Karantina'],
-                'rows' => $persediaan->map(function ($p) {
-                    $item = $p->itemPersediaan;
-                    $nama = $item?->bahanBaku?->nama ?? $item?->produk?->nama ?? $item?->kode_item;
-                    return [
-                        $item?->kode_item,
-                        $nama,
-                        $p->lokasiPenyimpanan?->nama,
-                        number_format((float) $p->stok_fisik, 2, ',', '.'),
-                        number_format((float) $p->stok_layak, 2, ',', '.'),
-                        number_format((float) $p->stok_teralokasi, 2, ',', '.'),
-                        number_format($p->stok_tersedia, 2, ',', '.'),
-                        number_format((float) $p->stok_karantina, 2, ',', '.'),
-                    ];
-                })->all(),
+        $prCount = PurchaseRequisition::query()
+            ->when($dari, fn ($q) => $q->whereDate('tanggal_pr','>=',$dari))
+            ->when($sampai, fn ($q) => $q->whereDate('tanggal_pr','<=',$sampai))->count();
+        $poList = PurchaseOrder::with('supplier')
+            ->when($dari, fn ($q) => $q->whereDate('tanggal_po','>=',$dari))
+            ->when($sampai, fn ($q) => $q->whereDate('tanggal_po','<=',$sampai))->latest()->get();
+        if ($request->filled('export')) {
+            return $this->export($request, 'Gudang', [
+                'Persediaan saat ini' => [
+                    ['Kode', 'Nama', 'Jenis', 'Lokasi', 'Fisik', 'Layak', 'Teralokasi', 'Tersedia', 'Karantina', 'Satuan'],
+                    $persediaan->map(fn ($p) => [
+                        $p->itemPersediaan->kode_item, $p->itemPersediaan->namaTampil(), $p->itemPersediaan->jenis_item,
+                        $p->lokasiPenyimpanan->nama, (float) $p->stok_fisik, (float) $p->stok_layak, (float) $p->stok_teralokasi,
+                        $p->stok_tersedia, (float) $p->stok_karantina, $p->itemPersediaan->satuan?->kode,
+                    ])->all(),
+                ],
+                'Mutasi' => [
+                    ['Tanggal','Dokumen','Item','Jenis','Jumlah','Pengguna'],
+                    $mutasi->map(fn ($m) => [
+                        $m->created_at->format('d/m/Y H:i'), $m->nomor_dokumen_sumber, $m->itemPersediaan->namaTampil(),
+                        $m->jenis_mutasi->label(), (float) $m->kuantitas, $m->pengguna?->name,
+                    ])->all(),
+                ],
+                'Pengadaan' => [
+                    ['Nomor PO','Tanggal','Pemasok','Status','Total (Rp)'],
+                    $poList->map(fn ($po) => [
+                        $po->nomor_po, $po->tanggal_po->format('d/m/Y'), $po->supplier->nama, $po->status->label(), (float)$po->total_nilai,
+                    ])->push(['PR '.$prCount.' · PO '.$poList->count(), '', '', '', $poList->sum('total_nilai')])->all(),
+                ],
             ]);
+        }
+        return view('laporan.gudang', compact('persediaan', 'mutasi', 'prCount', 'poList', 'dari', 'sampai'));
+    }
+    private function period(Request $request): array
+    {
+        $request->validate([
+            'dari' => ['nullable','date_format:Y-m-d'],
+            'sampai' => ['nullable','date_format:Y-m-d', ...($request->filled('dari') ? ['after_or_equal:dari'] : [])],
+            'jenis' => 'nullable|in:custom,ready_stock',
+            'pelanggan_id' => 'nullable|integer|exists:pelanggan,id',
+            'export' => 'nullable|in:pdf,excel',
+        ]);
 
-            return $pdf->download('Laporan-Gudang.pdf');
+        return [(string)$request->string('dari'), (string)$request->string('sampai')];
+    }
+
+    private function export(Request $request, string $name, array $sections): Response|StreamedResponse
+    {
+        $period = ($request->input('dari') ?: 'Awal').' – '.($request->input('sampai') ?: 'Sekarang');
+        if ($request->input('export') === 'excel') {
+            return SpreadsheetExporter::download('Laporan-'.$name.'.xlsx', $period, $sections);
         }
 
-        return view('laporan.gudang', compact('persediaan', 'mutasi', 'prCount', 'poList', 'dari', 'sampai'));
+        return Pdf::loadView('pdf.laporan', [
+            'judul' => 'CV Paperbag Abadi · Laporan '.$name, 'period' => $period, 'sections' => $sections,
+        ])->setPaper('a4','landscape')->download('Laporan-'.$name.'.pdf');
     }
 }

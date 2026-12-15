@@ -9,9 +9,11 @@
 ])
 
 @php
-    $selectId = $attributes->get('id', $name ?? 'select-' . uniqid());
-    $hasError = $name && $errors->has($name);
-    $currentValue = $name ? old($name, $selected) : $selected;
+    $selectId = $attributes->get('id', uniqid('select-'));
+    $key = trim(str_replace(['[', ']'], ['.', ''], $name ?? ''), '.');
+    $hasError = $key && $errors->has($key);
+    $currentValue = $name ? old($key, $selected) : $selected;
+    $currentValue = is_scalar($currentValue) ? $currentValue : null;
 @endphp
 
 <div class="space-y-1.5">
@@ -28,7 +30,9 @@
         id="{{ $selectId }}"
         name="{{ $name }}"
         @required($required)
-        {{ $attributes->merge([
+        {{ $attributes->except('id')->merge([
+                'aria-invalid' => $hasError ? 'true' : 'false',
+                'aria-describedby' => $hasError || $hint ? $selectId.'-help' : null,
             'class' => 'w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#253047] focus:outline-none focus:ring-2 transition-colors '
                 . ($hasError
                     ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/20'
@@ -47,8 +51,8 @@
     </select>
 
     @if($hasError)
-        <p class="text-xs font-medium text-[#DC2626]">{{ $errors->first($name) }}</p>
+        <p id="{{ $selectId }}-help" class="text-xs font-medium text-[#DC2626]">{{ $errors->first($key) }}</p>
     @elseif($hint)
-        <p class="text-xs text-[#6B7280]">{{ $hint }}</p>
+        <p id="{{ $selectId }}-help" class="text-xs text-[#6B7280]">{{ $hint }}</p>
     @endif
 </div>

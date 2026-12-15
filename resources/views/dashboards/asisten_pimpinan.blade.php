@@ -29,7 +29,7 @@
         <x-ui.stat-card
             label="Produk Katalog Aktif"
             value="{{ number_format($stats['produk_aktif']) }}"
-            hint="Siap ditetapkan harga berlakunya"
+            hint="Harga disahkan oleh Pimpinan"
             icon="tags"
         />
     </div>
@@ -44,7 +44,7 @@
             <p class="text-xs text-[#6B7280] mt-0.5">Setujui hasil stock opname Gudang</p>
         </a>
         <a href="{{ route('penjualan.harga.index') }}" class="bg-white rounded-xl border border-[#E5E7EB] hover:border-[#333E5B] p-4 block transition-colors">
-            <p class="text-sm font-bold text-[#253047]">Atur Harga & Tarif</p>
+            <p class="text-sm font-bold text-[#253047]">Catat usulan harga</p>
             <p class="text-xs text-[#6B7280] mt-0.5">Harga Ready Stock & tarif Custom</p>
         </a>
         <a href="{{ route('master.users.index') }}" class="bg-white rounded-xl border border-[#E5E7EB] hover:border-[#333E5B] p-4 block transition-colors">

@@ -84,6 +84,9 @@ class ProductionAndQcModuleTest extends TestCase
 
         $tahapLipat = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_pelipatan');
         $tahapPraPacking = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_pra_packing');
+        foreach ([$tahapLipat, $tahapPraPacking] as $stage) {
+            $spkService->assignOperators($stage, [$operator->id], null, $kepalaProduksi);
+        }
 
         // Belum ada QC Pra-Packing -> serah terima ditolak
         try {
@@ -94,6 +97,7 @@ class ProductionAndQcModuleTest extends TestCase
         }
 
         // Lolos + gagal tidak sama dengan diperiksa -> ditolak
+            $tahapLipat->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 100, 'qty_selesai' => 100]);
         $qcrLipat = $qcService->submitForQc($tahapLipat, 100, null, $operator);
         try {
             $qcService->recordInspection($qcrLipat, [
@@ -111,11 +115,17 @@ class ProductionAndQcModuleTest extends TestCase
             'qty_diperiksa' => 100,
             'qty_lolos' => 90,
             'qty_gagal' => 10,
+            'kategori_cacat_id' => \App\Models\KategoriCacat::firstOrFail()->id,
+            'catatan' => 'Periksa sambungan lem',
+            'tindakan_disarankan' => 'rework',
+            'dugaan_penyebab' => 'Proses lipat',
+            'instruksi_perbaikan' => 'Lipat kembali',
         ], null, $stafQc);
 
         $rework = $pemLipat->rework()->firstOrFail();
 
         // Pra-packing lolos 90 pcs, namun masih ada rework terbuka -> serah terima harus terhambat!
+            $tahapPraPacking->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 90, 'qty_selesai' => 90]);
         $qcrPra = $qcService->submitForQc($tahapPraPacking, 90, null, $operator);
         $qcService->recordInspection($qcrPra, [
             'qty_diperiksa' => 90,
@@ -156,16 +166,45 @@ class ProductionAndQcModuleTest extends TestCase
     {
         $kepalaProduksi = User::query()->where('email', 'kepala.produksi@paperbagabadi.test')->firstOrFail();
         $spk = SpkProduksi::query()->firstOrFail();
-
+        $machine = \App\Models\Mesin::where('status', 'aktif')->firstOrFail();
+        $first = $spk->tahapan->firstOrFail();
         $this->actingAs($kepalaProduksi)->post(route('produksi.spk.schedule', $spk), [
             'rencana_mulai' => now()->toDateString(),
             'rencana_selesai' => now()->addDays(3)->toDateString(),
             'catatan' => 'Jadwal sederhana',
+            'mesin_per_tahap' => [$first->id => $machine->id],
         ])->assertRedirect()->assertSessionHas('status');
 
-        $this->assertDatabaseHas('jadwal_produksi', [
-            'spk_produksi_id' => $spk->id,
-            'catatan' => 'Jadwal sederhana',
+        $this->assertDatabaseHas('spk_produksi', [
+            'id' => $spk->id, 'catatan_jadwal' => 'Jadwal sederhana', 'jadwal_status' => 'terjadwal',
+            'dijadwalkan_oleh' => $kepalaProduksi->id, 'rencana_mulai' => today()->setHour(8),
+            'rencana_selesai' => today()->addDays(3)->setHour(17),
         ]);
+        $previous = today()->setHour(8);
+        foreach ($spk->refresh()->tahapan as $stage) {
+            $this->assertSame('terjadwal', $stage->jadwal_status);
+            $this->assertTrue($previous->equalTo($stage->jadwal_mulai));
+            $this->assertTrue($stage->jadwal_selesai->gt($stage->jadwal_mulai));
+            $previous = $stage->jadwal_selesai;
+        }
+        $this->assertTrue($previous->equalTo($spk->rencana_selesai));
+        $this->assertDatabaseHas('alokasi_mesin', ['mesin_id' => $machine->id, 'spk_tahap_id' => $first->id,
+            'mulai' => $first->refresh()->jadwal_mulai, 'selesai' => $first->jadwal_selesai, 'status'=>'dialokasikan']);
+        $assigned = SpkProduksi::whereKeyNot($spk->id)->firstOrFail();
+        $this->post(route('produksi.spk.schedule', $assigned), [
+            'rencana_mulai' => today()->toDateString(), 'rencana_selesai' => today()->addDays(3)->toDateString(),
+        ])->assertSessionHas('error', fn ($msg) => str_contains($msg, 'operator bertabrakan'));
+        $this->assertNull($assigned->refresh()->rencana_mulai);
+        $other = app(SpkService::class)->issueSpkRestock($spk->produk, [
+            'jumlah_target' => 200, 'prioritas'=>'normal', 'tanggal_target_selesai'=>today()->addDays(3)
+        ], $spk->tahapan->pluck('tahap_produksi_id')->all(), $kepalaProduksi);
+        $stage = $other->tahapan->firstOrFail();
+        $this->post(route('produksi.spk.schedule', $other), [
+            'rencana_mulai' => today()->toDateString(), 'rencana_selesai' => today()->addDays(2)->toDateString(),
+            'mesin_per_tahap' => [$stage->id => $machine->id],
+        ])->assertSessionHas('error', fn ($msg) => str_contains($msg, 'mesin bertabrakan'));
+        $this->assertNull($other->refresh()->rencana_mulai);
+        $this->assertNull($stage->refresh()->jadwal_mulai);
+        $this->assertDatabaseMissing('alokasi_mesin', ['spk_tahap_id' => $stage->id]);
     }
 }

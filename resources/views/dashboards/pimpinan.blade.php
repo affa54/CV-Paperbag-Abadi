@@ -4,16 +4,20 @@
     pageDescription="Pemantauan strategis Penjualan, Produksi, Quality Control, dan Gudang dalam mode baca."
     :breadcrumbs="[['label' => 'Ringkasan Kinerja']]"
 >
-    <x-ui.alert type="info" title="Akses Pimpinan (Mode Pantau)">
-        Halaman ini menampilkan ringkasan aktual lintas divisi untuk pengambilan keputusan. Pencatatan transaksi operasional dijalankan oleh masing-masing divisi terkait.
-    </x-ui.alert>
+    <x-slot:primaryAction>
+        <x-ui.button :href="route('penjualan.harga.index')">Keputusan harga</x-ui.button>
+    </x-slot:primaryAction>
+    <div class="text-sm text-slate-700">
+        <a class="underline" href="{{ route('laporan.penjualan', ['dari'=>today()->startOfMonth()->toDateString(),'sampai'=>today()->toDateString()]) }}">Transaksi sah bulan ini</a>
+        · Pembayaran terverifikasi Rp {{ number_format($pembayaranSah,2,',','.') }} · {{ $penjualanBelumTerpenuhi }} pesanan terbuka semua periode
+    </div>
 
     {{-- KPI Strategis --}}
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <x-ui.stat-card
             label="Penjualan Bulan Berjalan"
             value="Rp {{ number_format($totalPenjualanBulanIni, 0, ',', '.') }}"
-            hint="{{ $penjualanBelumTerpenuhi }} transaksi belum terpenuhi"
+                hint="Berdasarkan tanggal transaksi yang disahkan"
             icon="banknote"
             tone="info"
         />
@@ -25,7 +29,7 @@
             :tone="$spkLewatTenggat > 0 ? 'warning' : 'default'"
         />
         <x-ui.stat-card
-            label="Tingkat Kegagalan QC"
+                label="Gagal QC bulan ini"
             value="{{ number_format($tingkatGagalQc, 1, ',', '.') }}%"
             hint="{{ number_format($rusakPermanenTotal) }} pcs rusak permanen disetujui"
             icon="shield-alert"
@@ -41,9 +45,11 @@
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {{-- Grafik Perbandingan Ready Stock vs Custom --}}
-        <x-ui.card title="Perbandingan Jenis Penjualan" subtitle="Proporsi transaksi disahkan antara Ready Stock dan Custom.">
+        <x-ui.card title="Perbandingan Jenis Penjualan" subtitle="Bulan ini · Ready Stock {{ $komposisiPenjualan['ready_stock'] }} · Custom {{ $komposisiPenjualan['custom'] }}">
             <div class="h-60 flex items-center justify-center">
+                @if(array_sum($komposisiPenjualan))
                 <canvas id="chartKomposisiPenjualan"></canvas>
+                @else<p class="text-sm text-slate-600">Belum ada transaksi sah bulan ini.</p>@endif
             </div>
         </x-ui.card>
 
@@ -120,22 +126,20 @@
 
     @push('scripts')
         <script>
-            document.addEventListener('DOMContentLoaded', function () {
+            document.addEventListener('chart-ready', function ({ detail: Chart }) {
                 const canvas = document.getElementById('chartKomposisiPenjualan');
-                if (!canvas || typeof window.Chart === 'undefined') return;
+                if (!canvas) return;
 
                 const readyCount = {{ (int) $komposisiPenjualan['ready_stock'] }};
                 const customCount = {{ (int) $komposisiPenjualan['custom'] }};
 
-                new window.Chart(canvas, {
+                new Chart(canvas, {
                     type: 'doughnut',
                     data: {
                         labels: ['Ready Stock', 'Custom'],
                         datasets: [{
-                            data: (readyCount === 0 && customCount === 0) ? [1, 1] : [readyCount, customCount],
-                            backgroundColor: (readyCount === 0 && customCount === 0)
-                                ? ['#E5E7EB', '#F3F4F6']
-                                : ['#333E5B', '#F4C542'],
+                            data: [readyCount, customCount],
+                            backgroundColor: ['#333E5B', '#F4C542'],
                             borderWidth: 0,
                         }]
                     },

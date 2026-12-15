@@ -115,17 +115,18 @@ class SalesModuleTest extends TestCase
 
     public function test_price_change_does_not_mutate_existing_approved_transactions(): void
     {
-        $asisten = User::query()->where('email', 'asisten@paperbagabadi.test')->firstOrFail();
+        $pimpinan = User::query()->where('email', 'pimpinan@paperbagabadi.test')->firstOrFail();
         $produk = Produk::query()->where('kode_produk', 'PB-KRF-M')->firstOrFail();
         $existingTrx = Penjualan::query()->where('jenis_penjualan', 'ready_stock')->firstOrFail();
         $oldTotal = (float) $existingTrx->total_harga;
 
-        app(PricingService::class)->createHargaProduk([
+        app(PricingService::class)->record('harga_produk', [
             'produk_id' => $produk->id,
             'min_qty' => 1,
             'harga_satuan' => 9900,
             'berlaku_mulai' => now()->toDateString(),
-        ], $asisten);
+        ], $pimpinan);
+        $this->assertSame(9900.0, (float) app(PricingService::class)->resolveReadyStockPrice($produk->id, 1)->harga_satuan);
 
         $this->assertSame($oldTotal, (float) $existingTrx->fresh()->total_harga);
     }
@@ -154,7 +155,7 @@ class SalesModuleTest extends TestCase
 
     public function test_admin_can_upload_custom_design_and_record_customer_approval_via_http(): void
     {
-        \Illuminate\Support\Facades\Storage::fake('public');
+        \Illuminate\Support\Facades\Storage::fake('local');
 
         $admin = User::query()->where('email', 'penjualan@paperbagabadi.test')->firstOrFail();
         $pelanggan = Pelanggan::query()->firstOrFail();
@@ -185,6 +186,9 @@ class SalesModuleTest extends TestCase
         ]);
 
         $this->actingAs($admin)->post(route('penjualan.persetujuan.store', $custom), [
+            'desain_custom_id' => $revisi->desainCustom->first()->id,
+            'penawaran_harga_id' => $custom->penawaranHarga->first()->id,
+            'bukti_file' => \Illuminate\Http\UploadedFile::fake()->image('bukti.jpg'),
             'kanal_persetujuan' => 'whatsapp',
             'disetujui_pada' => now()->format('Y-m-d H:i:s'),
         ])->assertRedirect()->assertSessionHas('status');

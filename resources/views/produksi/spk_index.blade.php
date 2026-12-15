@@ -14,6 +14,9 @@
 
     <x-ui.card>
         <form method="GET" action="{{ route('produksi.spk.index') }}" class="flex flex-wrap items-end gap-3">
+            <x-ui.input label="Nomor SPK" name="q" :value="request('q')" />
+            <x-ui.input label="Target" name="target" type="date" :value="request('target')" />
+            <x-ui.select label="Prioritas" name="prioritas" placeholder="Semua" :selected="request('prioritas')" :options="['rendah'=>'Rendah','normal'=>'Normal','tinggi'=>'Tinggi','mendesak'=>'Mendesak']" />
             <div class="w-44">
                 <x-ui.select label="Jenis SPK" name="jenis" placeholder="Semua" :selected="$jenis" :options="['custom' => 'Custom', 'restock' => 'RESTOCK']" />
             </div>

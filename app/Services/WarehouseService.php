@@ -136,6 +136,7 @@ class WarehouseService
                 throw new RuntimeException('Pengembalian bahan ini sudah dikonfirmasi.');
             }
 
+            $this->checkLines($items, 'detail_pengembalian_bahan_id', $locked->detailPengembalian->modelKeys());
             foreach ($items as $row) {
                 $detail = DetailPengembalianBahan::query()
                     ->where('pengembalian_bahan_id', $locked->id)
@@ -146,8 +147,15 @@ class WarehouseService
                 $qtyLayak = (float) ($row['qty_layak'] ?? 0);
                 $qtyRusak = (float) ($row['qty_rusak'] ?? 0);
                 $qtyAktual = $qtyLayak + $qtyRusak;
+                if (min($qtyLayak, $qtyRusak) < 0 || round($qtyAktual,4) > (float) $detail->qty_diajukan ||
+                    (round($qtyAktual,4) < (float) $detail->qty_diajukan && blank($catatanGudang))) {
+                    throw new RuntimeException('Jumlah pengembalian tidak sesuai pengajuan. Selisih wajib diberi catatan.');
+                }
 
-                $lokasiId = (int) ($row['lokasi_penyimpanan_id'] ?? $detail->bahanBaku->lokasi_default_id ?? 1);
+                $lokasiId = (int) ($row['lokasi_penyimpanan_id'] ?? $detail->bahanBaku->lokasi_default_id);
+                if ($qtyLayak > 0) {
+                    \App\Models\LokasiPenyimpanan::where('is_active',true)->where('zona','bahan_baku')->findOrFail($lokasiId);
+                }
 
                 $detail->update([
                     'lokasi_penyimpanan_id' => $lokasiId,
@@ -168,6 +176,13 @@ class WarehouseService
                         docNo: $locked->nomor_pengembalian,
                         actor: $actor,
                         keterangan: "Pengembalian sisa bahan layak {$locked->nomor_pengembalian}",
+                    );
+                }
+                if ($qtyRusak > 0) {
+                    $this->stockService->receiveQuarantineStock(
+                        $this->stockService->ensureItemForBahan($detail->bahanBaku),
+                        $this->stockService->defaultQuarantineLocationId(), $qtyRusak, $locked->getMorphClass(),
+                        $locked->id, $locked->nomor_pengembalian, $actor, 'Sisa bahan rusak'
                     );
                 }
             }
@@ -204,7 +219,9 @@ class WarehouseService
                 throw new RuntimeException('Dokumen serah terima hasil produksi ini sudah dikonfirmasi.');
             }
 
-            $spk = $locked->spkProduksi;
+            $this->checkLines($items, 'detail_serah_terima_id', $locked->detailSerahTerima->modelKeys());
+            $spk = $locked->spkProduksi()->lockForUpdate()->firstOrFail();
+            $spk->ensureOpen();
             $isCustom = $spk->jenis_spk === 'custom';
             $defaultLokasiId = $this->stockService->defaultFinishedGoodsLocationId($isCustom);
 
@@ -212,9 +229,7 @@ class WarehouseService
 
             foreach ($items as $row) {
                 $detailSt = $locked->detailSerahTerima->firstWhere('id', (int) $row['detail_serah_terima_id']);
-                if (! $detailSt) {
-                    continue;
-                }
+
 
                 $qtyDiterima = (int) $row['qty_diterima'];
                 if ($qtyDiterima < 0 || $qtyDiterima > $detailSt->qty_diajukan) {
@@ -222,13 +237,22 @@ class WarehouseService
                 }
 
                 $lokasiId = (int) ($row['lokasi_penyimpanan_id'] ?? $defaultLokasiId);
+                \App\Models\LokasiPenyimpanan::where('is_active',true)->where(fn ($q) => $q->where('zona','barang_jadi')->orWhere('kode_lokasi','ZONA-CUSTOM'))->findOrFail($lokasiId);
                 $detailSt->update([
                     'lokasi_penyimpanan_id' => $lokasiId,
                     'qty_diterima' => $qtyDiterima,
                     'qty_selisih' => $detailSt->qty_diajukan - $qtyDiterima,
                 ]);
 
-                $detailSt->hasilProduksi->update(['status' => 'diterima_gudang']);
+                $difference = $detailSt->qty_diajukan - $qtyDiterima;
+                if ($difference && blank($catatanGudang)) {
+                    throw new RuntimeException('Catat penyebab selisih penerimaan.');
+                }
+                $result = $detailSt->hasilProduksi;
+                $result->update([
+                    'qty_sudah_diserahkan' => $result->qty_sudah_diserahkan - $difference,
+                    'status' => $difference ? 'siap_serah' : 'diterima_gudang',
+                ]);
                 $totalDiterima += $qtyDiterima;
 
                 if ($qtyDiterima <= 0) {
@@ -237,8 +261,8 @@ class WarehouseService
 
                 if ($isCustom) {
                     $detailPenjualan = $spk->permintaanProduksi?->detailPenjualan;
-                    $penjualan = $detailPenjualan?->penjualan;
-                    if (! $detailPenjualan || ! $penjualan) {
+                    $penjualan = $detailPenjualan?->penjualan()->lockForUpdate()->first();
+                    if (! $detailPenjualan || ! $penjualan?->canIssueReceipt()) {
                         throw new RuntimeException('SPK Custom tidak memiliki transaksi penjualan sumber yang valid.');
                     }
 
@@ -284,7 +308,9 @@ class WarehouseService
             }
 
             // Jika custom, buat instruksi penyiapan barang (picking & packing) bagi Gudang.
-            if ($isCustom && $totalDiterima > 0) {
+            $complete = $spk->jumlah_selesai_baik + $spk->jumlah_rusak_permanen === $spk->jumlah_target
+                && ! $spk->hasilProduksi()->where('status', '!=', 'diterima_gudang')->exists();
+            if ($isCustom && $complete && $totalDiterima > 0) {
                 $penjualan = $spk->permintaanProduksi->detailPenjualan->penjualan;
                 $penjualan->load('alokasiStok');
 
@@ -317,7 +343,7 @@ class WarehouseService
                 'diterima_at' => now(),
             ]);
 
-            $spk->update(['status' => StatusSpk::DISERAHKAN]);
+            $spk->update(['status' => $complete ? StatusSpk::DISERAHKAN : StatusSpk::BERJALAN]);
 
             AuditLogger::record('terima_hasil_produksi', $actor, $locked, $locked->nomor_serah_terima);
 
@@ -339,34 +365,35 @@ class WarehouseService
                 throw new RuntimeException('Dokumen penyiapan ini sudah selesai atau dibatalkan.');
             }
 
+            $this->checkLines($items, 'detail_penyiapan_id', $locked->detailPenyiapan->modelKeys());
+            if (! $locked->penjualan->canIssueReceipt()) {
+                throw new RuntimeException('Penjualan tidak aktif atau menunggu pembatalan.');
+            }
             foreach ($items as $row) {
-                $detail = $locked->detailPenyiapan->firstWhere('id', (int) $row['detail_penyiapan_id']);
-                if (! $detail) {
-                    continue;
-                }
+                $detail = $locked->detailPenyiapan->find($row['detail_penyiapan_id']);
 
                 $qtyAmbil = (int) ($row['qty_diambil'] ?? $detail->qty_diperlukan);
                 $qtyKemas = (int) ($row['qty_dikemas'] ?? $qtyAmbil);
 
-                if ($qtyAmbil > $detail->qty_diperlukan || $qtyKemas > $qtyAmbil) {
+                if (min($qtyAmbil,$qtyKemas) < 0 || $qtyAmbil > $detail->qty_diperlukan || $qtyKemas > $qtyAmbil) {
                     throw new RuntimeException('Jumlah diambil/dikemas tidak boleh melebihi jumlah yang dialokasikan.');
                 }
 
                 $detail->update([
                     'qty_diambil' => $qtyAmbil,
                     'qty_dikemas' => $qtyKemas,
-                    'checklist_picking' => (bool) ($row['checklist_picking'] ?? true),
-                    'checklist_packing' => (bool) ($row['checklist_packing'] ?? true),
+                    'checklist_picking' => ($row['checklist_picking'] ?? true) && $qtyAmbil === $detail->qty_diperlukan,
+                    'checklist_packing' => ($row['checklist_packing'] ?? true) && $qtyKemas === $detail->qty_diperlukan,
                     'kondisi_kemasan' => $row['kondisi_kemasan'] ?? 'Baik & Rapi',
                 ]);
             }
 
             $locked->refresh();
-            $allReady = $locked->detailPenyiapan->every(fn ($d) => $d->checklist_picking && $d->checklist_packing && $d->qty_dikemas > 0);
+            $allReady = $locked->detailPenyiapan->every(fn ($d) => $d->checklist_picking && $d->checklist_packing && $d->qty_dikemas === $d->qty_diperlukan);
 
             $locked->update([
                 'petugas_id' => $actor->id,
-                'picking_selesai_at' => $locked->picking_selesai_at ?? now(),
+                'picking_selesai_at' => $locked->detailPenyiapan->every('checklist_picking') ? now() : null,
                 'packing_selesai_at' => $allReady ? now() : null,
                 'catatan_kemasan' => $catatanKemasan,
                 'status' => $allReady ? 'siap_dikeluarkan' : 'packing',
@@ -394,7 +421,10 @@ class WarehouseService
             if ($locked->status !== 'siap_dikeluarkan') {
                 throw new RuntimeException('Selesaikan checklist picking & packing hingga status Siap Dikeluarkan terlebih dahulu.');
             }
-
+            $sale = Penjualan::lockForUpdate()->findOrFail($locked->penjualan_id);
+            if (! $sale->canIssueReceipt() || $locked->detailPenyiapan->isEmpty() || blank($data['pihak_penerima_gudang'] ?? null)) {
+                throw new RuntimeException('Periksa status transaksi, isi penyiapan, dan penerima barang.');
+            }
             $pengeluaran = PengeluaranBarang::create([
                 'nomor_pengeluaran' => DocumentNumberGenerator::next('pengeluaran_barang', 'nomor_pengeluaran', 'KLR'),
                 'nomor_surat_jalan' => DocumentNumberGenerator::next('pengeluaran_barang', 'nomor_surat_jalan', 'SJ'),
@@ -410,9 +440,11 @@ class WarehouseService
             ]);
 
             foreach ($locked->detailPenyiapan as $detailSiap) {
-                $qtyKeluar = (int) ($detailSiap->qty_dikemas > 0 ? $detailSiap->qty_dikemas : $detailSiap->qty_diperlukan);
-                if ($qtyKeluar <= 0) {
-                    continue;
+                $qtyKeluar = $detailSiap->qty_dikemas;
+                if (! $detailSiap->checklist_packing || ! $detailSiap->checklist_picking ||
+                    $qtyKeluar !== $detailSiap->qty_diperlukan || $detailSiap->qty_diambil !== $qtyKeluar ||
+                    $detailSiap->alokasiStok->penjualan_id !== $sale->id) {
+                    throw new RuntimeException('Penyiapan belum sesuai alokasi penjualan.');
                 }
 
                 $this->stockService->dispatchAllocatedStock(
@@ -486,6 +518,9 @@ class WarehouseService
     public function createStockOpname(array $items, ?int $lokasiId, string $tanggal, ?string $catatan, bool $ajukan, User $actor): StockOpname
     {
         return DB::transaction(function () use ($items, $lokasiId, $tanggal, $catatan, $ajukan, $actor) {
+            if (! $items || collect($items)->duplicates('persediaan_id')->isNotEmpty()) {
+                throw new RuntimeException('Setiap saldo hanya boleh dihitung sekali.');
+            }
             $opname = StockOpname::create([
                 'nomor_opname' => DocumentNumberGenerator::next('stock_opname', 'nomor_opname', 'OPN'),
                 'tanggal_opname' => $tanggal,
@@ -496,9 +531,15 @@ class WarehouseService
             ]);
 
             foreach ($items as $row) {
-                $persediaan = Persediaan::query()->findOrFail($row['persediaan_id']);
+                $persediaan = Persediaan::lockForUpdate()->findOrFail($row['persediaan_id']);
+                if ($lokasiId && $lokasiId !== $persediaan->lokasi_penyimpanan_id) {
+                    throw new RuntimeException('Saldo tidak sesuai lokasi opname.');
+                }
                 $stokSistem = (float) $persediaan->stok_fisik;
                 $stokFisik = (float) $row['stok_fisik'];
+                if ($stokFisik < 0 || ($stokFisik !== $stokSistem && blank($row['alasan'] ?? null))) {
+                    throw new RuntimeException('Periksa jumlah fisik dan isi alasan selisih.');
+                }
 
                 DetailStockOpname::create([
                     'stock_opname_id' => $opname->id,
@@ -540,6 +581,10 @@ class WarehouseService
 
             if ($decision === 'disetujui') {
                 foreach ($locked->detailOpname as $detail) {
+                    $balance = Persediaan::lockForUpdate()->findOrFail($detail->persediaan_id);
+                    if ($balance->stok_fisik !== $detail->stok_sistem) {
+                        throw new RuntimeException('Saldo telah berubah sejak opname. Lakukan penghitungan ulang.');
+                    }
                     $selisih = (float) $detail->selisih;
                     if ($selisih != 0.0) {
                         $this->stockService->applyStockAdjustment(
@@ -569,5 +614,14 @@ class WarehouseService
 
             return $locked;
         });
+    }
+    private function checkLines(array $items, string $key, array $expected): void
+    {
+        $given = array_map('intval', array_column($items, $key));
+        sort($given);
+        sort($expected);
+        if (! $expected || $expected !== $given || count($given) !== count($items)) {
+            throw new RuntimeException('Periksa seluruh baris dokumen. Setiap baris harus diproses tepat satu kali.');
+        }
     }
 }

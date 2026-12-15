@@ -5,7 +5,7 @@
     :breadcrumbs="[['label' => 'Katalog Produk']]"
 >
     <x-slot:primaryAction>
-        <form id="form-katalog-pdf" method="POST" action="{{ route('master.produk.katalog-pdf') }}" class="inline">
+        <form id="form-katalog-pdf" data-download method="POST" action="{{ route('master.produk.katalog-pdf') }}" class="inline">
             @csrf
             <x-ui.button type="submit" variant="secondary" icon="file-down">
                 Cetak Katalog PDF
@@ -43,7 +43,7 @@
                     <td class="px-4 py-3">
                         <input type="checkbox" name="produk_ids[]" value="{{ $item->id }}" form="form-katalog-pdf" class="rounded border-[#E5E7EB] text-[#333E5B]">
                     </td>
-                    <td class="px-4 py-3 font-medium text-[#253047]">{{ $item->kode_produk }}</td>
+                    <td class="px-4 py-3 font-medium text-[#253047]"><x-ui.berkas jenis="produk" :id="$item->id" :path="$item->foto_path" :label="$item->nama" compact />{{ $item->kode_produk }}</td>
                     <td class="px-4 py-3">
                         <p class="font-medium text-[#253047]">{{ $item->nama }}</p>
                         <p class="text-xs text-[#6B7280]">{{ $item->jenis_produk === 'ready_stock' ? 'Ready Stock' : 'Template Custom' }}</p>
@@ -61,7 +61,7 @@
                         @endif
                     </td>
                     <td class="px-4 py-3 font-semibold text-[#253047]">
-                        {{ number_format((int) $item->stok_tersedia_live) }} {{ $item->satuan?->kode }}
+                        {{ $item->jenis_produk === 'ready_stock' ? number_format((int) $item->stok_tersedia_live).' '.$item->satuan?->kode : 'Sesuai pesanan' }}
                     </td>
                     <td class="px-4 py-3">
                         <x-ui.badge :variant="$item->is_active ? 'green' : 'red'">
@@ -94,9 +94,10 @@
         <x-ui.modal name="modal-tambah-produk" title="Tambah Produk ke Katalog" maxWidth="lg">
             <form method="POST" action="{{ route('master.produk.store') }}" enctype="multipart/form-data" class="space-y-4">
                 @csrf
-                <p class="text-xs text-[#6B7280]">Harga jual resmi produk ditetapkan secara terpisah oleh Asisten Pimpinan.</p>
+                <p class="text-xs text-[#6B7280]">Harga jual resmi produk ditetapkan secara terpisah oleh Pimpinan.</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <x-ui.input label="Kode Produk" name="kode_produk" placeholder="PB-KRF-M" required />
+                    <x-ui.input label="Foto produk (maks. 2 MB)" type="file" name="foto" accept=".png,.jpg,.jpeg,.webp" />
+                <x-ui.input label="Kode Produk" name="kode_produk" placeholder="PB-KRF-M" required />
                     <x-ui.input label="Nama Produk" name="nama" required />
                     <x-ui.select label="Jenis Produk" name="jenis_produk" :options="['ready_stock' => 'Ready Stock', 'custom_template' => 'Template Custom']" selected="ready_stock" required />
                     <x-ui.select label="Satuan" name="satuan_id" :options="$satuanList->pluck('nama', 'id')->toArray()" required />
@@ -105,7 +106,7 @@
                     <x-ui.input label="Gramatur" name="gramatur" placeholder="150 gsm" />
                     <x-ui.input label="Stok Minimum Peringatan" name="stok_minimum" type="number" value="100" suffix="pcs" required />
                 </div>
-                <x-ui.input label="Foto Produk (Opsional)" name="foto" type="file" accept="image/*" />
+
                 <div class="flex justify-end gap-2 pt-2">
                     <x-ui.button variant="secondary" x-on:click="$dispatch('close-modal', 'modal-tambah-produk')">Batal</x-ui.button>
                     <x-ui.button type="submit" variant="primary">Simpan Produk</x-ui.button>
@@ -117,11 +118,12 @@
     @foreach($produk as $item)
         @can('update', $item)
             <x-ui.modal name="modal-edit-produk-{{ $item->id }}" title="Ubah Informasi {{ $item->nama }}" maxWidth="lg">
-                <form method="POST" action="{{ route('master.produk.update', $item) }}" class="space-y-4">
+                <form method="POST" action="{{ route('master.produk.update', $item) }}" enctype="multipart/form-data" class="space-y-4">
                     @csrf
                     @method('PUT')
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <x-ui.input label="Kode Produk" name="kode_produk" :value="$item->kode_produk" required />
+                        <x-ui.input label="Foto produk (maks. 2 MB)" type="file" name="foto" accept=".png,.jpg,.jpeg,.webp" />
+                <x-ui.input label="Kode Produk" name="kode_produk" :value="$item->kode_produk" required />
                         <x-ui.input label="Nama Produk" name="nama" :value="$item->nama" required />
                         <x-ui.select label="Jenis Produk" name="jenis_produk" :selected="$item->jenis_produk" :options="['ready_stock' => 'Ready Stock', 'custom_template' => 'Template Custom']" required />
                         <x-ui.select label="Satuan" name="satuan_id" :selected="$item->satuan_id" :options="$satuanList->pluck('nama', 'id')->toArray()" required />

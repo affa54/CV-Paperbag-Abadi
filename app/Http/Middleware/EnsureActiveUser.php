@@ -16,7 +16,7 @@ class EnsureActiveUser
     {
         $user = $request->user();
 
-        if ($user && ! $user->is_active) {
+        if ($user && (! $user->is_active || ! $user->role?->is_active)) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();

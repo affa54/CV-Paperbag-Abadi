@@ -30,10 +30,11 @@ Route::get('/', function (Request $request) {
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
-    Route::post('/login', [AuthenticatedSessionController::class, 'store'])->name('login.store');
+    Route::post('/login', [AuthenticatedSessionController::class, 'store'])->middleware('throttle:12,1')->name('login.store');
 });
 
 Route::middleware(['auth', 'active.user'])->group(function (): void {
+    Route::get('/berkas/{jenis}/{id}', \App\Http\Controllers\BerkasController::class)->whereNumber('id')->name('berkas');
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
 
     Route::get('/dashboard', function (Request $request) {
@@ -120,25 +121,32 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
 
     // Penetapan Harga & Modul Penjualan
     Route::prefix('penjualan')->name('penjualan.')->group(function (): void {
-        Route::middleware('role:'.RoleCode::ASISTEN_PIMPINAN->value)->group(function (): void {
+        Route::middleware('can:manage-pricing')->group(function (): void {
             Route::get('/harga', [HargaController::class, 'index'])->name('harga.index');
             Route::post('/harga/produk', [HargaController::class, 'storeHargaProduk'])->name('harga.produk.store');
             Route::post('/harga/dasar-custom', [HargaController::class, 'storeHargaDasarCustom'])->name('harga.dasar-custom.store');
             Route::post('/harga/tarif-custom', [HargaController::class, 'storeTarifCustom'])->name('harga.tarif-custom.store');
+            Route::post('/harga/{usulan}/keputusan', [HargaController::class, 'decide'])->middleware('can:approve-pricing')->name('harga.decide');
+        });
+
+        Route::middleware('role:'.RoleCode::ASISTEN_PIMPINAN->value)->group(function (): void {
             Route::post('/pembayaran/{pembayaran}/verify', [PenjualanController::class, 'verifyPembayaran'])->name('pembayaran.verify');
         });
 
         Route::middleware('role:'.implode(',', [RoleCode::PIMPINAN->value, RoleCode::ASISTEN_PIMPINAN->value, RoleCode::ADMIN_PENJUALAN->value]))->group(function (): void {
             Route::get('/transaksi', [PenjualanController::class, 'index'])->name('index');
             Route::get('/transaksi/{penjualan}', [PenjualanController::class, 'show'])->name('show');
+            Route::get('/transaksi/{penjualan}/nota', [PenjualanController::class, 'nota'])->name('nota');
         });
 
         Route::middleware('role:'.RoleCode::ADMIN_PENJUALAN->value)->group(function (): void {
             Route::get('/ready-stock/buat', [PenjualanController::class, 'createReadyStock'])->name('ready-stock.create');
             Route::post('/ready-stock', [PenjualanController::class, 'storeReadyStock'])->name('ready-stock.store');
             Route::get('/custom/buat', [PenjualanController::class, 'createCustom'])->name('custom.create');
+            Route::post('/custom/estimasi', [PenjualanController::class, 'estimasi'])->name('custom.estimasi');
             Route::post('/custom', [PenjualanController::class, 'storeCustom'])->name('custom.store');
             Route::post('/transaksi/{penjualan}/sahkan', [PenjualanController::class, 'sahkan'])->name('sahkan');
+            Route::post('/transaksi/{penjualan}/revisi', [PenjualanController::class, 'revisi'])->name('revisi');
             Route::post('/custom/revisi/{revisi}/desain', [PenjualanController::class, 'uploadDesain'])->name('custom.desain.store');
             Route::post('/transaksi/{penjualan}/persetujuan', [PenjualanController::class, 'storePersetujuan'])->name('persetujuan.store');
             Route::post('/transaksi/{penjualan}/pembayaran', [PenjualanController::class, 'storePembayaran'])->name('pembayaran.store');
@@ -252,6 +260,7 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
             Route::get('/pembatalan-penjualan', [GudangController::class, 'pembatalanIndex'])->name('pembatalan.index');
             Route::post('/pembatalan-penjualan/{pembatalan}/konfirmasi', [GudangController::class, 'confirmPembatalan'])->name('pembatalan.confirm');
             Route::post('/purchase-requisition', [PengadaanController::class, 'storePr'])->name('pr.store');
+            Route::post('/purchase-requisition/{pr}/ajukan', [PengadaanController::class, 'submitPr'])->name('pr.submit');
             Route::post('/purchase-requisition/{pr}/po', [PengadaanController::class, 'storePo'])->name('po.store');
         });
 

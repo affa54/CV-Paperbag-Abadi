@@ -20,15 +20,16 @@
             </form>
         </div>
 
+        <p class="px-4 py-3 text-sm">Transaksi sah Rp {{ number_format($total,2,',','.') }} · Tervalidasi Rp {{ number_format($verified,2,',','.') }} · Di luar draf, pesanan belum sah dan pembatalan</p>
         <x-ui.table :headers="['No. Penjualan', 'Tanggal', 'Pelanggan', 'Jenis', 'Total Transaksi', 'Tervalidasi', 'Status']">
             @forelse($rows as $r)
                 <tr>
-                    <td class="px-4 py-3 font-semibold">{{ $r->nomor_penjualan }}</td>
+                    <td class="px-4 py-3 font-semibold"><a href="{{ route('penjualan.show',$r) }}" class="underline">{{ $r->nomor_penjualan }}</a></td>
                     <td class="px-4 py-3">{{ $r->tanggal_transaksi?->format('d/m/Y') }}</td>
                     <td class="px-4 py-3">{{ $r->pelanggan?->nama }}</td>
                     <td class="px-4 py-3">{{ $r->jenis_penjualan === 'custom' ? 'Custom' : 'Ready Stock' }}</td>
                     <td class="px-4 py-3 font-semibold">Rp {{ number_format((float) $r->total_harga, 0, ',', '.') }}</td>
-                    <td class="px-4 py-3">Rp {{ number_format((float) $r->pembayaran->where('status_verifikasi', 'tervalidasi')->sum('nominal'), 0, ',', '.') }}</td>
+                    <td class="px-4 py-3">Rp {{ number_format($r->verifiedTotal(), 2, ',', '.') }}</td>
                     <td class="px-4 py-3"><x-ui.badge :variant="$r->status->badgeVariant()">{{ $r->status->label() }}</x-ui.badge></td>
                 </tr>
             @empty

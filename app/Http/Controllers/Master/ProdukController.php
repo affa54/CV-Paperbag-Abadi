@@ -24,7 +24,7 @@ class ProdukController extends Controller
         $jenis = (string) $request->string('jenis');
 
         $produk = Produk::query()
-            ->with(['satuan', 'hargaProduk' => fn ($q) => $q->where('is_active', true)->orderBy('min_qty')])
+            ->with(['satuan', 'hargaProduk' => fn ($q) => $q->where('is_active', true)->whereDate('berlaku_mulai','<=',today())->where(fn ($q) => $q->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai','>=',today()))->orderBy('min_qty')->orderByDesc('berlaku_mulai')->orderByDesc('id')])
             ->when($search !== '', function ($q) use ($search) {
                 $q->where(function ($sub) use ($search) {
                     $sub->where('nama', 'like', "%{$search}%")
@@ -69,12 +69,13 @@ class ProdukController extends Controller
             'jenis_tali_default' => ['nullable', 'string', 'max:80'],
             'finishing_default' => ['nullable', 'string', 'max:80'],
             'stok_minimum' => ['required', 'integer', 'min:0'],
-            'foto' => ['nullable', 'image', 'max:2048'],
+            'foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'extensions:jpg,jpeg,png,webp', 'max:2048'],
             'deskripsi' => ['nullable', 'string'],
         ]);
 
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $request) {
         $fotoPath = $request->hasFile('foto')
-            ? $request->file('foto')->store('produk', 'public')
+            ? \App\Support\PrivateFile::store($request->file('foto'), 'produk')
             : null;
 
         $produk = Produk::create([
@@ -101,6 +102,7 @@ class ProdukController extends Controller
         AuditLogger::record('create_produk', $request->user(), $produk, $produk->kode_produk, null, $produk->only(['kode_produk', 'nama', 'jenis_produk']), $request);
 
         return back()->with('status', "Produk {$produk->nama} berhasil ditambahkan ke katalog.");
+        });
     }
 
     public function update(Request $request, Produk $produk): RedirectResponse
@@ -120,12 +122,21 @@ class ProdukController extends Controller
             'deskripsi' => ['nullable', 'string'],
         ]);
 
+        $request->validate(['foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'extensions:jpg,jpeg,png,webp', 'max:2048']]);
+        if ($produk->jenis_produk !== $validated['jenis_produk'] && ($produk->detailPenjualan()->exists() || $produk->itemPersediaan()->exists() || $produk->hargaProduk()->exists())) {
+            return back()->with('error', 'Jenis produk yang sudah digunakan tidak dapat diubah.');
+        }
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($produk, $validated, $request) {
+        if ($request->hasFile('foto')) {
+            $validated['foto_path'] = \App\Support\PrivateFile::store($request->file('foto'), 'produk');
+        }
         $old = $produk->only(['kode_produk', 'nama', 'ukuran_teks', 'bahan_utama', 'is_active']);
         $produk->update($validated + ['kode_produk' => strtoupper(trim($validated['kode_produk']))]);
 
         AuditLogger::record('update_produk', $request->user(), $produk, $produk->kode_produk, $old, $produk->only(['kode_produk', 'nama', 'is_active']), $request);
 
         return back()->with('status', "Informasi katalog {$produk->nama} berhasil diperbarui.");
+        });
     }
 
     public function katalogPdf(Request $request, StockService $stockService): Response
@@ -135,7 +146,7 @@ class ProdukController extends Controller
         $ids = array_filter((array) $request->input('produk_ids', []));
 
         $items = Produk::query()
-            ->with(['satuan', 'hargaProduk' => fn ($q) => $q->where('is_active', true)->orderBy('min_qty')])
+            ->with(['satuan', 'hargaProduk' => fn ($q) => $q->where('is_active', true)->whereDate('berlaku_mulai','<=',today())->where(fn ($q) => $q->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai','>=',today()))->orderBy('min_qty')->orderByDesc('berlaku_mulai')->orderByDesc('id')])
             ->where('is_active', true)
             ->when(count($ids) > 0, fn ($q) => $q->whereIn('id', $ids))
             ->orderBy('nama')

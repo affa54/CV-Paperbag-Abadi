@@ -22,6 +22,16 @@ class SchedulingService
     public function scheduleSpk(SpkProduksi $spk, array $data, array $tahapSchedules, User $actor): SpkProduksi
     {
         return DB::transaction(function () use ($spk, $data, $tahapSchedules, $actor) {
+            $spk = SpkProduksi::lockForUpdate()->findOrFail($spk->id);
+            $spk->ensureOpen();
+            $rows = collect($tahapSchedules)->keyBy('spk_tahap_id');
+            $stages = $spk->tahapan()->with('penugasanOperator')->lockForUpdate()->get();
+            if (count($tahapSchedules) !== $stages->count() || $stages->isEmpty() || $stages->pluck('id')->diff($rows->keys())->isNotEmpty()) {
+                throw new RuntimeException('Jadwalkan setiap tahap SPK ini tepat satu kali.');
+            }
+            $previousEnd = Carbon::parse($data['rencana_mulai']);
+            $end = Carbon::parse($data['rencana_selesai']);
+            $machines = \App\Models\Mesin::whereIn('id', $rows->pluck('mesin_id')->filter())->where('status','aktif')->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $spk->update([
                 'rencana_mulai' => Carbon::parse($data['rencana_mulai']),
                 'rencana_selesai' => Carbon::parse($data['rencana_selesai']),
@@ -30,7 +40,8 @@ class SchedulingService
                 'dijadwalkan_oleh' => $actor->id,
             ]);
 
-            foreach ($tahapSchedules as $row) {
+            foreach ($stages as $tahap) {
+                $row = $rows->get($tahap->id);
                 $mulai = Carbon::parse($row['rencana_mulai']);
                 $selesai = Carbon::parse($row['rencana_selesai']);
 
@@ -38,9 +49,11 @@ class SchedulingService
                     throw new RuntimeException('Waktu selesai tahapan harus lebih lambat dari waktu mulai.');
                 }
 
-                $tahap = SpkTahap::query()
-                    ->where('spk_produksi_id', $spk->id)
-                    ->findOrFail($row['spk_tahap_id']);
+                if ($mulai->lt($previousEnd) || $selesai->gt($end)) {
+                    throw new RuntimeException('Urutan atau rentang waktu tahap tidak sesuai jadwal SPK.');
+                }
+                $previousEnd = $selesai;
+                $this->checkOperators($tahap, $tahap->penugasanOperator->pluck('operator_id')->all(), $mulai, $selesai);
                 $tahap->update([
                     'jadwal_mulai' => $mulai,
                     'jadwal_selesai' => $selesai,
@@ -50,9 +63,13 @@ class SchedulingService
 
                 if (! empty($row['mesin_id'])) {
                     $mesinId = (int) $row['mesin_id'];
+                    $machine = $machines->get($mesinId);
+                    if (! $machine || ($machine->tahap_produksi_id && $machine->tahap_produksi_id !== $tahap->tahap_produksi_id)) {
+                        throw new RuntimeException('Mesin tidak aktif atau tidak sesuai tahap.');
+                    }
                     $bentrok = AlokasiMesin::query()
                         ->where('mesin_id', $mesinId)
-                        ->where('spk_tahap_id', '!=', $tahap->id)
+                        ->whereNotIn('spk_tahap_id', $stages->modelKeys())
                         ->where('status', 'dialokasikan')
                         ->where(function ($q) use ($mulai, $selesai) {
                             $q->where('mulai', '<', $selesai)->where('selesai', '>', $mulai);
@@ -85,5 +102,22 @@ class SchedulingService
 
             return $spk->load('tahapan.alokasiMesin.mesin');
         });
+    }
+    public function checkOperators(SpkTahap $stage, array $ids, ?Carbon $start, ?Carbon $end): void
+    {
+        if (! $ids) {
+            return;
+        }
+        $operators = User::whereIn('id', $ids)->where('is_active', true)
+            ->whereHas('role', fn ($q) => $q->where('kode', 'operator_produksi')->where('is_active', true))
+            ->orderBy('id')->lockForUpdate()->get();
+        if ($operators->count() !== count(array_unique($ids))) {
+            throw new RuntimeException('Pilih operator aktif.');
+        }
+        if ($start && $end && SpkTahap::where('spk_produksi_id', '!=', $stage->spk_produksi_id)
+            ->where('jadwal_mulai', '<', $end)->where('jadwal_selesai', '>', $start)
+            ->whereHas('penugasanOperator', fn ($q) => $q->whereIn('operator_id', $ids))->exists()) {
+            throw new RuntimeException('Jadwal operator bertabrakan dengan SPK lain.');
+        }
     }
 }

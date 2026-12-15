@@ -60,4 +60,8 @@ class Rework extends Model
     {
         return $this->hasMany(PengajuanQc::class, 'rework_id');
     }
+    public function sisaPerbaikan(): int
+    {
+        return $this->qty_gagal_awal - $this->qty_diperbaiki - $this->pemeriksaanQc->rusakPermanen()->where('status','disetujui')->sum('qty_rusak');
+    }
 }

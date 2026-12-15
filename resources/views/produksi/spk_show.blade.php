@@ -4,6 +4,7 @@
     pageDescription="{{ $spk->nama_produk_snapshot }} • Target {{ number_format($spk->jumlah_target) }} pcs • Tenggat {{ $spk->tanggal_target_selesai?->format('d/m/Y') }}"
     :breadcrumbs="[['label' => 'SPK Produksi', 'url' => route('produksi.spk.index')], ['label' => $spk->nomor_spk]]"
 >
+    <x-ui.acuan :spk="$spk" />
     <x-slot:primaryAction>
         <x-ui.badge :variant="$spk->status->badgeVariant()">{{ $spk->status->label() }}</x-ui.badge>
         @if(auth()->user()->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI, \App\Enums\RoleCode::PIMPINAN))
@@ -55,6 +56,9 @@
         <x-ui.stat-card label="Jadwal Produksi" value="{{ $spk->rencana_mulai ? $spk->rencana_mulai->format('d/m').' - '.$spk->rencana_selesai?->format('d/m') : 'Belum diatur' }}" icon="calendar" />
     </div>
 
+    @if($spk->permintaanProduksi)
+        <p class="text-sm">{{ $spk->permintaanProduksi->nomor_permintaan }} · {{ $spk->permintaanProduksi->detailPenjualan->penjualan->nomor_penjualan }} · {{ $spk->permintaanProduksi->detailPenjualan->penjualan->pelanggan->nama }}</p>
+    @endif
     <div x-data="{ tab: '{{ $hasBom ? 'tahapan' : 'bom' }}' }" class="space-y-5">
         <div class="flex flex-wrap gap-2">
             <button type="button" x-on:click="tab = 'tahapan'"
@@ -72,8 +76,30 @@
                 class="px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors">
                 Atur Tanggal & Serah Terima
             </button>
+            <button type="button" x-on:click="tab = 'qc'" :class="tab === 'qc' ? 'bg-brand text-white' : 'bg-white border border-line'" class="px-4 py-2.5 rounded-lg text-sm font-semibold">QC dan perbaikan</button>
         </div>
-
+        <div x-show="tab === 'qc'" x-cloak>
+            <x-ui.card title="Riwayat pemeriksaan" :padding="false">
+                <x-ui.table :headers="['Tahap','Pengajuan','Status','Diperiksa','Lolos','Gagal','Perbaikan']">
+                    @forelse($spk->tahapan->flatMap->pengajuanQc as $row)
+                        <tr>
+                            <td class="p-3">{{ $row->spkTahap->nama_tahap_snapshot }}</td>
+                            <td class="p-3">
+                                @if(auth()->user()->hasRole('operator_produksi')) {{ $row->nomor_pengajuan_qc }}
+                                @else <a class="underline" href="{{ route('qc.show',$row) }}">{{ $row->nomor_pengajuan_qc }}</a> @endif
+                            </td>
+                            <td class="p-3">{{ $row->status->label() }}</td>
+                            <td class="p-3">{{ $row->pemeriksaanQc->sum('qty_diperiksa') }} / {{ $row->qty_diajukan }}</td>
+                            <td class="p-3">{{ $row->pemeriksaanQc->sum('qty_lolos') }}</td>
+                            <td class="p-3">{{ $row->pemeriksaanQc->sum('qty_gagal') }}</td>
+                            <td class="p-3">@foreach($row->pemeriksaanQc->flatMap->rework as $work)<p>{{ $work->nomor_rework }} · {{ str_replace('_',' ',$work->status) }}</p>@endforeach</td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="7" class="p-4">Belum ada pengajuan QC untuk SPK ini.</td></tr>
+                    @endforelse
+                </x-ui.table>
+            </x-ui.card>
+        </div>
         {{-- TAB 1: KARTU TAHAPAN & PILIH OPERATOR (Tanpa Ctrl+Click!) --}}
         <div x-show="tab === 'tahapan'" class="grid grid-cols-1 md:grid-cols-2 gap-4">
             @foreach($spk->tahapan as $tahap)
@@ -85,6 +111,8 @@
                         <div>
                             <span class="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Tahap {{ $tahap->urutan }}</span>
                             <h3 class="text-base font-bold text-[#253047]">{{ $tahap->nama_tahap_snapshot }}</h3>
+                                <p class="text-xs text-slate-600">{{ $tahap->jadwal_mulai?->format('d/m H:i') ?? 'Belum dijadwalkan' }} – {{ $tahap->jadwal_selesai?->format('d/m H:i') }} {{ $tahap->alokasiMesin->first()?->mesin?->nama }}</p>
+                                <p class="text-xs">Progres {{ $tahap->progresProduksi->sum('qty_selesai') }} pcs · {{ $tahap->wajib_qc ? $tahap->standar_qc_snapshot : 'Tanpa pemeriksaan QC' }}</p>
                         </div>
                         <x-ui.badge :variant="$tahap->status === 'selesai' ? 'green' : 'blue'">
                             {{ ucfirst(str_replace('_', ' ', $tahap->status)) }}
@@ -158,12 +186,18 @@
         <div x-show="tab === 'bom'" x-cloak class="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <x-ui.card title="Daftar Bahan & Minta ke Gudang">
                 @if($spk->bomAktif)
+                @php $requested = $spk->permintaanBahan->flatMap->detailPermintaan; @endphp
                     <div class="space-y-2 mb-4">
                         @foreach($spk->bomAktif->detailBom as $db)
                             <div class="flex items-center justify-between p-3 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB] text-xs">
                                 <div>
                                     <p class="font-semibold text-[#253047]">{{ $db->bahanBaku?->nama }}</p>
                                     <p class="text-[#6B7280]">{{ $db->kebutuhan_per_unit }} {{ $db->satuan?->kode }} / pcs (toleransi {{ $db->toleransi_persen }}%)</p>
+                            @php
+                                $lines = $requested->where('detail_bom_id', $db->id);
+                                $available = $bahanList->firstWhere('id',$db->bahan_baku_id)?->stok_tersedia_live ?? 0;
+                            @endphp
+                            <p>Tersedia {{ $available }} · Diminta {{ $lines->sum('qty_diminta') }} · Diserahkan {{ $lines->sum('qty_diserahkan') }} · Kurang {{ max(0,$db->kebutuhan_total - $lines->sum('qty_diserahkan') - $available) }}</p>
                                 </div>
                                 <span class="text-sm font-bold text-[#333E5B]">{{ $db->kebutuhan_total }} {{ $db->satuan?->kode }}</span>
                             </div>
@@ -180,7 +214,7 @@
                                     <input type="hidden" name="items[{{ $idx }}][bahan_baku_id]" value="{{ $db->bahan_baku_id }}">
                                     <input type="hidden" name="items[{{ $idx }}][detail_bom_id]" value="{{ $db->id }}">
                                     <span class="font-medium">{{ $db->bahanBaku?->nama }}</span>
-                                    <input type="number" step="0.01" name="items[{{ $idx }}][qty_diminta]" value="{{ $db->kebutuhan_total }}" class="w-28 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-right font-semibold">
+                                    <input type="number" step="0.0001" min="0" name="items[{{ $idx }}][qty_diminta]" value="{{ max(0, $db->kebutuhan_total - $requested->where('detail_bom_id',$db->id)->sum('qty_diminta')) }}" class="w-28 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-right font-semibold">
                                 </div>
                             @endforeach
                             <x-ui.button type="submit" variant="primary" icon="send" class="w-full">Kirim Permintaan Bahan ke Gudang</x-ui.button>
@@ -248,7 +282,7 @@
                                     <select name="mesin_per_tahap[{{ $tahap->id }}]" class="rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs">
                                         <option value="">Otomatis / Manual</option>
                                         @foreach($mesinList as $mesin)
-                                            <option value="{{ $mesin->id }}">{{ $mesin->nama }}</option>
+                                            <option @selected($tahap->alokasiMesin->first()?->mesin_id === $mesin->id) value="{{ $mesin->id }}">{{ $mesin->nama }}</option>
                                         @endforeach
                                     </select>
                                 </div>

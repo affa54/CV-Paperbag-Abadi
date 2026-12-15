@@ -17,18 +17,22 @@ class ReworkService
     {
         return DB::transaction(function () use ($rework, $data, $actor) {
             $locked = Rework::query()->with('spkTahap')->whereKey($rework->id)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->ditugaskan_ke === $actor->id && $locked->spkTahap->penugasanOperator()->where('operator_id', $actor->id)->exists(), 403);
+            if ($locked->pemeriksaanQc->rusakPermanen()->where('status','menunggu_keputusan')->exists()) {
+                throw new RuntimeException('Tunggu keputusan rusak permanen.');
+            }
 
             if (! in_array($locked->status, ['menunggu_perbaikan', 'sedang_diperbaiki'], true)) {
                 throw new RuntimeException('Rework ini tidak dalam status dapat dikerjakan.');
             }
 
             $qtyDiperbaiki = (int) $data['qty_diperbaiki'];
-            if ($qtyDiperbaiki <= 0 || $qtyDiperbaiki > $locked->qty_gagal_awal) {
+            if ($qtyDiperbaiki <= 0 || $qtyDiperbaiki > $locked->sisaPerbaikan()) {
                 throw new RuntimeException('Jumlah diperbaiki harus valid dan tidak melebihi jumlah gagal awal.');
             }
 
             $locked->update([
-                'qty_diperbaiki' => $qtyDiperbaiki,
+                'qty_diperbaiki' => $locked->qty_diperbaiki + $qtyDiperbaiki,
                 'tindakan_perbaikan' => $data['tindakan_perbaikan'],
                 'waktu_mulai' => $locked->waktu_mulai ?? now(),
                 'waktu_selesai' => now(),

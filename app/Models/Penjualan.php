@@ -116,4 +116,13 @@ class Penjualan extends Model
     {
         return $this->morphMany(RiwayatStatus::class, 'document');
     }
+    public function verifiedTotal(): float
+    {
+        return round($this->pembayaran->where('status_verifikasi', 'tervalidasi')->sum('nominal'), 2);
+    }
+
+    public function canIssueReceipt(): bool
+    {
+        return $this->disahkan_at !== null && ! in_array($this->status, [StatusPenjualan::DIBATALKAN, StatusPenjualan::MENUNGGU_PEMBATALAN], true);
+    }
 }

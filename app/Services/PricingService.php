@@ -7,6 +7,11 @@ use App\Models\HargaProduk;
 use App\Models\OpsiCustom;
 use App\Models\TarifCustom;
 use App\Models\User;
+use App\Models\UsulanHarga;
+use App\Models\Produk;
+use App\Support\AuditLogger;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -29,11 +34,12 @@ class PricingService
                 $q->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai', '>=', $tanggal);
             })
             ->orderByDesc('min_qty')
+            ->orderByDesc('berlaku_mulai')
             ->orderByDesc('id')
             ->first();
 
         if (! $harga) {
-            throw new RuntimeException("Harga berlaku untuk produk #{$produkId} pada jumlah {$qty} pcs belum ditetapkan oleh Asisten Pimpinan.");
+            throw new RuntimeException("Harga berlaku untuk produk #{$produkId} pada jumlah {$qty} pcs belum ditetapkan oleh Pimpinan.");
         }
 
         return $harga;
@@ -54,30 +60,20 @@ class PricingService
                 $q->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai', '>=', $tanggal);
             });
 
-        if ($produkId) {
-            $match = (clone $baseQuery)->where('produk_id', $produkId)->orderByDesc('min_qty')->first();
-            if ($match) {
-                return $match;
-            }
-        }
-
-        if ($bahanBakuId) {
-            $match = (clone $baseQuery)->where('bahan_baku_id', $bahanBakuId)->orderByDesc('min_qty')->first();
-            if ($match) {
-                return $match;
-            }
-        }
-
-        $fallback = (clone $baseQuery)->orderByDesc('min_qty')->orderByDesc('id')->first();
+        $fallback = $baseQuery
+            ->where(fn ($query) => $query->whereNull('produk_id')->orWhere('produk_id', $produkId))
+            ->where(fn ($query) => $query->whereNull('bahan_baku_id')->orWhere('bahan_baku_id', $bahanBakuId))
+            ->orderByDesc('produk_id')->orderByDesc('bahan_baku_id')
+            ->orderByDesc('min_qty')->orderByDesc('berlaku_mulai')->orderByDesc('id')->first();
         if (! $fallback) {
-            throw new RuntimeException('Aturan harga dasar custom belum ditetapkan oleh Asisten Pimpinan.');
+            throw new RuntimeException('Aturan harga dasar custom belum ditetapkan oleh Pimpinan.');
         }
 
         return $fallback;
     }
 
     /**
-     * Menghitung kalkulasi harga custom dari daftar tarif Asisten Pimpinan.
+     * Menghitung kalkulasi harga custom dari daftar tarif Pimpinan.
      *
      * @param  array<int, int>  $opsiIds
      * @return array<string, mixed>
@@ -95,8 +91,8 @@ class PricingService
         foreach (array_unique(array_filter($opsiIds)) as $opsiId) {
             /** @var OpsiCustom|null $opsi */
             $opsi = OpsiCustom::query()->find($opsiId);
-            if (! $opsi) {
-                continue;
+            if (! $opsi?->is_active) {
+                throw new RuntimeException('Opsi Custom tidak aktif.');
             }
 
             $tarif = TarifCustom::query()
@@ -111,11 +107,12 @@ class PricingService
                     $q->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai', '>=', $tanggal);
                 })
                 ->orderByDesc('min_qty')
+                ->orderByDesc('berlaku_mulai')
                 ->orderByDesc('id')
                 ->first();
 
             if (! $tarif) {
-                continue;
+                throw new RuntimeException("Tarif untuk {$opsi->nama_opsi} belum tersedia pada jumlah ini.");
             }
 
             $pengali = $tarif->tipe_tarif === 'per_pcs' ? $qty : 1;
@@ -144,23 +141,56 @@ class PricingService
         ];
     }
 
-    public function createHargaProduk(array $data, User $actor): HargaProduk
+    public function record(string $jenis, array $data, User $actor): UsulanHarga
     {
-        return DB::transaction(function () use ($data, $actor) {
-            // Nonaktifkan aturan harga lama untuk rentang min_qty yang sama agar riwayat tetap tersimpan.
-            HargaProduk::query()
-                ->where('produk_id', $data['produk_id'])
-                ->where('min_qty', $data['min_qty'])
-                ->where('is_active', true)
-                ->update([
-                    'is_active' => false,
-                    'berlaku_sampai' => now()->toDateString(),
-                ]);
+        Gate::forUser($actor)->authorize('manage-pricing');
 
-            return HargaProduk::create($data + [
-                'is_active' => true,
-                'ditetapkan_oleh' => $actor->id,
-            ]);
+        return DB::transaction(function () use ($jenis, $data, $actor) {
+            $draft = UsulanHarga::create(['jenis' => $jenis, 'rincian' => $data, 'dicatat_oleh' => $actor->id]);
+            AuditLogger::record('catat_usulan_harga', $actor, $draft, null, null, $data);
+
+            return Gate::forUser($actor)->allows('approve-pricing') ? $this->decide($draft, true, $actor) : $draft;
+        });
+    }
+
+    public function decide(UsulanHarga $draft, bool $approve, User $actor): UsulanHarga
+    {
+        Gate::forUser($actor)->authorize('approve-pricing');
+
+        return DB::transaction(function () use ($draft, $approve, $actor) {
+            $draft = UsulanHarga::query()->lockForUpdate()->findOrFail($draft->id);
+            if ($draft->status !== 'menunggu') {
+                throw ValidationException::withMessages(['harga' => 'Usulan ini sudah diputuskan.']);
+            }
+            if ($approve) {
+                $data = $draft->rincian;
+                $class = match ($draft->jenis) {
+                    'harga_produk' => HargaProduk::class,
+                    'harga_dasar_custom' => HargaDasarCustom::class,
+                    'tarif_custom' => TarifCustom::class,
+                };
+                if (isset($data['produk_id'])) {
+                    Produk::query()->where('is_active', true)->where('jenis_produk', $draft->jenis === 'harga_produk' ? 'ready_stock' : 'custom_template')->lockForUpdate()->findOrFail($data['produk_id']);
+                }
+                if (isset($data['opsi_custom_id'])) {
+                    OpsiCustom::query()->where('is_active', true)->lockForUpdate()->findOrFail($data['opsi_custom_id']);
+                }
+                if (isset($data['kode_aturan']) && HargaDasarCustom::where('kode_aturan', $data['kode_aturan'])->exists()) {
+                    throw ValidationException::withMessages(['harga' => 'Kode aturan sudah digunakan. Tolak usulan dan catat kode baru.']);
+                }
+                $data['ditetapkan_oleh'] = $actor->id;
+                $data['is_active'] = true;
+                $price = $class::create($data);
+                $draft->{$draft->jenis.'_id'} = $price->id;
+                AuditLogger::record('set_'.$draft->jenis, $actor, $price, null, null, $data);
+            }
+            $draft->diputuskan_oleh = $actor->id;
+            $draft->diputuskan_at = now();
+            $draft->status = $approve ? 'disetujui' : 'ditolak';
+            $draft->save();
+            AuditLogger::record('keputusan_harga', $actor, $draft, null, null, $draft->only(['status', 'dicatat_oleh', 'diputuskan_oleh']));
+
+            return $draft;
         });
     }
 }

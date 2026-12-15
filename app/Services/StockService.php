@@ -118,6 +118,7 @@ class StockService
         }
 
         DB::transaction(function () use ($penjualan, $detail, $produk, $qty, $actor) {
+            $this->validateAllocation($penjualan, $detail, $qty, 'ready_stock');
             $item = $this->ensureItemForProduk($produk);
 
             $rows = Persediaan::query()
@@ -205,6 +206,10 @@ class StockService
 
         DB::transaction(function () use ($penjualan, $detail, $persediaan, $qty, $actor, $sourceDocType, $sourceDocId, $sourceDocNo) {
             $locked = Persediaan::query()->whereKey($persediaan->id)->lockForUpdate()->firstOrFail();
+            $this->validateAllocation($penjualan, $detail, $qty, 'custom');
+            if ($locked->itemPersediaan->jenis_item !== 'custom' || $locked->itemPersediaan->detail_penjualan_id !== $detail->id) {
+                throw new RuntimeException('Stok Custom terikat pada detail penjualan sumber.');
+            }
 
             $avail = max(0.0, (float) $locked->stok_layak - (float) $locked->stok_teralokasi);
             if ($avail < $qty) {
@@ -265,7 +270,10 @@ class StockService
             }
 
             $lockedPersediaan = Persediaan::query()->whereKey($lockedAlokasi->persediaan_id)->lockForUpdate()->firstOrFail();
-            $releaseQty = min($sisaAlokasi, (float) $lockedPersediaan->stok_teralokasi);
+            if ($sisaAlokasi > (float) $lockedPersediaan->stok_teralokasi) {
+                throw new RuntimeException('Saldo alokasi tidak sesuai, periksa kartu stok.');
+            }
+            $releaseQty = $sisaAlokasi;
 
             $lockedPersediaan->decrement('stok_teralokasi', $releaseQty);
             $lockedAlokasi->update(['status' => 'dilepas']);
@@ -305,13 +313,13 @@ class StockService
             $lockedAlokasi = AlokasiStok::query()->whereKey($alokasi->id)->lockForUpdate()->firstOrFail();
             $sisaAlokasi = (float) $lockedAlokasi->qty_dialokasikan - (float) $lockedAlokasi->qty_dikeluarkan;
 
-            if ($qtyKeluar > $sisaAlokasi) {
+            if (! in_array($lockedAlokasi->status, ['aktif','sebagian_keluar'], true) || $qtyKeluar > $sisaAlokasi) {
                 throw new RuntimeException('Jumlah barang keluar melebihi sisa alokasi aktif.');
             }
 
             $lockedPersediaan = Persediaan::query()->whereKey($lockedAlokasi->persediaan_id)->lockForUpdate()->firstOrFail();
 
-            if ((float) $lockedPersediaan->stok_fisik < $qtyKeluar || (float) $lockedPersediaan->stok_layak < $qtyKeluar) {
+            if ($lockedPersediaan->stok_teralokasi < $qtyKeluar || (float) $lockedPersediaan->stok_fisik < $qtyKeluar || (float) $lockedPersediaan->stok_layak < $qtyKeluar) {
                 throw new RuntimeException('Stok fisik/layak tidak mencukupi untuk pengeluaran barang.');
             }
 
@@ -622,20 +630,17 @@ class StockService
 
     public function defaultQuarantineLocationId(): int
     {
-        return LokasiPenyimpanan::query()->where('zona', 'karantina')->value('id')
-            ?? LokasiPenyimpanan::query()->value('id');
+        return LokasiPenyimpanan::where('is_active', true)->where('zona', 'karantina')->firstOrFail()->id;
     }
 
     public function defaultFinishedGoodsLocationId(bool $isCustom = false): int
     {
         if ($isCustom) {
-            return LokasiPenyimpanan::query()->where('kode_lokasi', 'ZONA-CUSTOM')->value('id')
-                ?? LokasiPenyimpanan::query()->where('zona', 'barang_jadi')->value('id')
-                ?? LokasiPenyimpanan::query()->value('id');
+            return LokasiPenyimpanan::where('is_active',true)->where('kode_lokasi','ZONA-CUSTOM')->value('id')
+                ?? $this->defaultFinishedGoodsLocationId();
         }
 
-        return LokasiPenyimpanan::query()->where('zona', 'barang_jadi')->value('id')
-            ?? LokasiPenyimpanan::query()->value('id');
+        return LokasiPenyimpanan::where('is_active',true)->where('zona','barang_jadi')->firstOrFail()->id;
     }
 
     protected function recordMutation(
@@ -673,5 +678,13 @@ class StockService
             'dilakukan_oleh' => $actor->id,
             'created_at' => now(),
         ]);
+    }
+    private function validateAllocation(Penjualan $order, DetailPenjualan $detail, float $qty, string $jenis): void
+    {
+        $line = DetailPenjualan::lockForUpdate()->findOrFail($detail->id);
+        $reserved = $line->alokasiStok()->where('status','!=','dilepas')->sum('qty_dialokasikan');
+        if ($line->penjualan_id !== $order->id || $order->jenis_penjualan !== $jenis || $reserved + $qty > $line->jumlah_pcs) {
+            throw new RuntimeException('Sumber atau jumlah alokasi tidak sesuai pesanan.');
+        }
     }
 }

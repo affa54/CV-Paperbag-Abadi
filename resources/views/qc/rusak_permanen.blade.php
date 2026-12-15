@@ -20,7 +20,7 @@
                     <td class="px-4 py-3 text-xs">{{ $item->pemeriksaanQc?->pengajuanQc?->spkProduksi?->nomor_spk }}</td>
                     <td class="px-4 py-3">{{ $item->kategoriCacat?->nama }}</td>
                     <td class="px-4 py-3 font-semibold text-[#DC2626]">{{ number_format($item->qty_rusak) }} pcs</td>
-                    <td class="px-4 py-3 text-xs max-w-xs">{{ $item->alasan }}</td>
+                    <td class="px-4 py-3 text-xs max-w-xs">{{ $item->alasan }}<p>{{ $item->catatan_keputusan }}</p>@if($item->bukti_foto_path)<x-ui.berkas jenis="rusak" :id="$item->id" :path="$item->bukti_foto_path" label="Bukti kerusakan" compact />@endif</td>
                     <td class="px-4 py-3">
                         <x-ui.badge :variant="$item->status === 'disetujui' ? 'red' : ($item->status === 'ditolak' ? 'gray' : 'yellow')">
                             {{ ucfirst(str_replace('_', ' ', $item->status)) }}
@@ -31,13 +31,9 @@
                             <div class="flex gap-1.5">
                                 <form method="POST" action="{{ route('qc.rusak-permanen.decide', $item) }}">
                                     @csrf
-                                    <input type="hidden" name="decision" value="disetujui">
-                                    <x-ui.button type="submit" size="sm" variant="danger">Setujui Rusak</x-ui.button>
-                                </form>
-                                <form method="POST" action="{{ route('qc.rusak-permanen.decide', $item) }}">
-                                    @csrf
-                                    <input type="hidden" name="decision" value="ditolak">
-                                    <x-ui.button type="submit" size="sm" variant="secondary">Tolak</x-ui.button>
+                                    <x-ui.input label="Alasan keputusan" name="catatan_keputusan" required />
+                                    <x-ui.button type="submit" name="decision" value="disetujui" size="sm" variant="danger">Setujui Rusak</x-ui.button>
+                                    <x-ui.button type="submit" name="decision" value="ditolak" size="sm" variant="secondary">Tolak</x-ui.button>
                                 </form>
                             </div>
                         @else

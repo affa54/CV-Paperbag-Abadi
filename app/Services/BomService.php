@@ -26,6 +26,11 @@ class BomService
     public function saveBom(SpkProduksi $spk, array $items, ?string $catatan, User $actor): BomProduksi
     {
         return DB::transaction(function () use ($spk, $items, $catatan, $actor) {
+            $spk = SpkProduksi::lockForUpdate()->findOrFail($spk->id);
+            $spk->ensureOpen();
+            if (! $items || collect($items)->duplicates('bahan_baku_id')->isNotEmpty()) {
+                throw new RuntimeException('Isi BOM dengan bahan berbeda.');
+            }
             $nextVer = ((int) $spk->bom()->max('versi')) + 1;
             $spk->bom()->update(['is_aktif' => false]);
 
@@ -39,7 +44,7 @@ class BomService
             ]);
 
             foreach ($items as $row) {
-                $bahan = BahanBaku::query()->findOrFail($row['bahan_baku_id']);
+                $bahan = BahanBaku::query()->where('is_active',true)->findOrFail($row['bahan_baku_id']);
                 $perUnit = (float) $row['kebutuhan_per_unit'];
                 $toleransi = (float) ($row['toleransi_persen'] ?? 0);
                 $targetUnit = (int) $spk->jumlah_target;
@@ -71,6 +76,8 @@ class BomService
     public function createMaterialRequest(SpkProduksi $spk, array $items, string $tanggalDibutuhkan, ?string $catatan, User $actor): PermintaanBahan
     {
         return DB::transaction(function () use ($spk, $items, $tanggalDibutuhkan, $catatan, $actor) {
+            $spk = SpkProduksi::lockForUpdate()->findOrFail($spk->id);
+            $spk->ensureOpen();
             $bomAktif = $spk->bomAktif()->first();
             if (! $bomAktif) {
                 throw new RuntimeException('Tetapkan Bill of Materials (BOM) terlebih dahulu sebelum mengajukan permintaan bahan.');
@@ -93,7 +100,11 @@ class BomService
                     continue;
                 }
 
-                $bahan = BahanBaku::query()->findOrFail($row['bahan_baku_id']);
+                $bahan = BahanBaku::query()->where('is_active',true)->findOrFail($row['bahan_baku_id']);
+            $line = $bomAktif->detailBom()->where('bahan_baku_id', $bahan->id)->find($row['detail_bom_id'] ?? null);
+            if (! $line || $qtyDiminta + DetailPermintaanBahan::where('detail_bom_id', $line->id)->sum('qty_diminta') > $line->kebutuhan_total) {
+                throw new RuntimeException('Permintaan tidak sesuai sisa kebutuhan BOM aktif.');
+            }
 
                 DetailPermintaanBahan::create([
                     'permintaan_bahan_id' => $permintaan->id,
@@ -106,6 +117,9 @@ class BomService
                 ]);
             }
 
+        if (! $permintaan->detailPermintaan()->exists()) {
+            throw new RuntimeException('Pilih minimal satu bahan dengan jumlah positif.');
+        }
             AuditLogger::record('ajukan_permintaan_bahan', $actor, $permintaan, $permintaan->nomor_permintaan);
 
             CrossDivisionAlert::dispatch(

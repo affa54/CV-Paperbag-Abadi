@@ -24,6 +24,7 @@ class NavigationMenu
                     'section' => 'Pimpinan',
                     'items' => [
                         ['label' => 'Ringkasan Kinerja', 'icon' => 'layout-dashboard', 'route' => 'dashboard.pimpinan', 'active' => 'dashboard.pimpinan'],
+                        ['label' => 'Harga & Tarif Custom', 'icon' => 'tags', 'route' => 'penjualan.harga.index', 'active' => 'penjualan.harga.*'],
                         ['label' => 'Transaksi Penjualan', 'icon' => 'receipt', 'route' => 'penjualan.index', 'active' => 'penjualan.*'],
                         ['label' => 'SPK Produksi', 'icon' => 'factory', 'route' => 'produksi.spk.index', 'active' => 'produksi.spk.*'],
                         ['label' => 'Persediaan Gudang', 'icon' => 'warehouse', 'route' => 'gudang.persediaan.index', 'active' => 'gudang.persediaan.*'],

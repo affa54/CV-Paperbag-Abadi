@@ -31,7 +31,7 @@
                 localStorage.setItem('iscp_sidebar_collapsed', this.sidebarCollapsed);
             }
         }"
-        class="min-h-screen flex"
+        x-on:keydown.escape.window="mobileMenuOpen = false" class="min-h-screen flex"
     >
         {{-- Mobile Sidebar Overlay --}}
         <div
@@ -47,7 +47,7 @@
                 sidebarCollapsed ? 'lg:w-20' : 'lg:w-68',
                 mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
             ]"
-            class="fixed inset-y-0 left-0 z-50 w-68 bg-[#333E5B] text-white flex flex-col transition-all duration-200 shrink-0 lg:sticky lg:top-0 lg:h-screen"
+            class="fixed inset-y-0 left-0 z-50 w-68 bg-[#333E5B] text-white flex flex-col shrink-0 lg:sticky lg:top-0 lg:h-screen"
         >
             {{-- Brand Header --}}
             <div class="h-16 px-4 flex items-center justify-between border-b border-white/10">
@@ -59,7 +59,7 @@
                             <path d="M16 10a4 4 0 0 1-8 0" />
                         </svg>
                     </div>
-                    <div x-show="!sidebarCollapsed" x-cloak class="min-w-0">
+                    <div x-show="!sidebarCollapsed || mobileMenuOpen" x-cloak class="min-w-0">
                         <p class="text-sm font-bold tracking-tight text-white truncate">Paperbag Abadi</p>
                         <p class="text-[11px] text-white/70 truncate">Integrated Management System</p>
                     </div>
@@ -76,7 +76,7 @@
             </div>
 
             {{-- Role Badge in Sidebar --}}
-            <div class="px-4 py-3 border-b border-white/10" x-show="!sidebarCollapsed" x-cloak>
+            <div class="px-4 py-3 border-b border-white/10" x-show="!sidebarCollapsed || mobileMenuOpen" x-cloak>
                 <p class="text-[11px] font-semibold uppercase tracking-wider text-[#F4C542]">
                     {{ $user?->role?->nama ?? 'Pegawai' }}
                 </p>
@@ -88,7 +88,7 @@
                 @foreach($menuSections as $section)
                     <div class="space-y-1">
                         <p
-                            x-show="!sidebarCollapsed"
+                            x-show="!sidebarCollapsed || mobileMenuOpen"
                             x-cloak
                             class="px-3 text-[11px] font-semibold uppercase tracking-wider text-white/50 mb-2"
                         >
@@ -98,7 +98,7 @@
                         @foreach($section['items'] as $item)
                             @php
                                 $isSoon = ! empty($item['soon']) || empty($item['route']);
-                                $isActive = ! $isSoon && ! empty($item['active']) && request()->routeIs($item['active']);
+                                $isActive = ! $isSoon && ! empty($item['active']) && request()->routeIs(...explode('|', $item['active']));
                             @endphp
 
                             @if($isSoon)
@@ -108,15 +108,16 @@
                                 >
                                     <div class="flex items-center gap-3 min-w-0">
                                         <i data-lucide="{{ $item['icon'] }}" class="w-4 h-4 shrink-0"></i>
-                                        <span x-show="!sidebarCollapsed" x-cloak class="truncate">{{ $item['label'] }}</span>
+                                        <span x-show="!sidebarCollapsed || mobileMenuOpen" x-cloak class="truncate">{{ $item['label'] }}</span>
                                     </div>
-                                    <span x-show="!sidebarCollapsed" x-cloak class="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-white/70 shrink-0">
+                                    <span x-show="!sidebarCollapsed || mobileMenuOpen" x-cloak class="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-white/70 shrink-0">
                                         {{ $item['soon'] }}
                                     </span>
                                 </div>
                             @else
                                 <a
                                     href="{{ route($item['route']) }}"
+                                        @if($isActive) aria-current="page" @endif
                                     @class([
                                         'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
                                         'bg-[#F4C542] text-[#253047] font-semibold' => $isActive,
@@ -125,7 +126,7 @@
                                     title="{{ $item['label'] }}"
                                 >
                                     <i data-lucide="{{ $item['icon'] }}" class="w-4 h-4 shrink-0"></i>
-                                    <span x-show="!sidebarCollapsed" x-cloak class="truncate">{{ $item['label'] }}</span>
+                                    <span x-show="!sidebarCollapsed || mobileMenuOpen" x-cloak class="truncate">{{ $item['label'] }}</span>
                                 </a>
                             @endif
                         @endforeach
@@ -139,7 +140,7 @@
                     <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F4C542] text-[#253047] text-xs font-bold">
                         {{ strtoupper(mb_substr($user?->name ?? 'U', 0, 2)) }}
                     </div>
-                    <div x-show="!sidebarCollapsed" x-cloak class="min-w-0 flex-1">
+                    <div x-show="!sidebarCollapsed || mobileMenuOpen" x-cloak class="min-w-0 flex-1">
                         <p class="text-xs font-semibold text-white truncate">{{ $user?->name }}</p>
                         <p class="text-[11px] text-white/65 truncate">{{ $user?->kode_pegawai }}</p>
                     </div>
@@ -168,7 +169,7 @@
                         x-on:click="toggleSidebar()"
                         class="hidden lg:inline-flex p-2 rounded-lg text-[#6B7280] hover:bg-gray-100 hover:text-[#253047]"
                         title="Ciutkan atau perluas sidebar"
-                        aria-label="Toggle sidebar"
+                        aria-label="Ubah lebar navigasi"
                     >
                         <i data-lucide="panel-left" class="w-5 h-5"></i>
                     </button>
@@ -197,7 +198,7 @@
                             x-show="openNotif"
                             x-cloak
                             x-on:click.outside="openNotif = false"
-                            class="absolute right-0 mt-2 w-80 rounded-xl bg-white border border-[#E5E7EB] overflow-hidden z-40"
+                            class="absolute -right-14 sm:right-0 mt-2 w-80 max-w-[90vw] rounded-xl bg-white border border-[#E5E7EB] overflow-hidden z-40"
                         >
                             <div class="px-4 py-3 border-b border-[#E5E7EB] flex items-center justify-between">
                                 <span class="text-sm font-semibold text-[#253047]">Notifikasi</span>
@@ -222,7 +223,7 @@
                     <div x-data="{ openProfile: false }" class="relative">
                         <button
                             type="button"
-                            x-on:click="openProfile = !openProfile"
+                            aria-label="Menu akun" x-on:click="openProfile = !openProfile"
                             class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg hover:bg-gray-100 transition-colors"
                         >
                             <div class="flex h-8 w-8 items-center justify-center rounded-full bg-[#333E5B] text-white text-xs font-semibold">
@@ -264,8 +265,12 @@
             </header>
 
             {{-- Main Content --}}
-            <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
-                {{-- Flash Messages --}}
+            <main class="flex-1 p-4 sm:p-6 lg:p-6 max-w-screen-2xl w-full min-w-0 mx-auto space-y-5">
+                @if($errors->any())
+                    <x-ui.alert type="danger" title="Periksa kembali isian" role="alert">
+                        <ul class="list-disc pl-4">@foreach($errors->all() as $message)<li>{{ $message }}</li>@endforeach</ul>
+                    </x-ui.alert>
+                @endif
                 @if(session('status'))
                     <x-ui.alert type="success">{{ session('status') }}</x-ui.alert>
                 @endif

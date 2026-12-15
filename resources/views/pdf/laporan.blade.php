@@ -15,8 +15,10 @@
 <body>
     <div class="header">
         <p class="title">{{ $judul }}</p>
-        <p>Dicetak pada: {{ now()->format('d/m/Y H:i') }}</p>
+        <p>{{ $period }} · Dicetak {{ now()->format('d/m/Y H:i') }} WIB</p>
     </div>
+    @foreach($sections as $title => [$headers, $rows])
+    <h2>{{ $title }}</h2>
     <table>
         <thead>
             <tr>
@@ -37,5 +39,6 @@
             @endforelse
         </tbody>
     </table>
+    @endforeach
 </body>
 </html>

@@ -39,20 +39,15 @@ class RoleDashboardController extends Controller
     {
         $bulanIni = now()->startOfMonth();
 
-        $totalPenjualanBulanIni = (float) Penjualan::query()
-            ->whereNotIn('status', [StatusPenjualan::DRAF->value, StatusPenjualan::DIBATALKAN->value])
-            ->where('tanggal_transaksi', '>=', $bulanIni->toDateString())
-            ->sum('total_harga');
-
+        $monthly = Penjualan::query()->whereNotNull('disahkan_at')
+            ->whereNotIn('status',[StatusPenjualan::DIBATALKAN,StatusPenjualan::MENUNGGU_PEMBATALAN])
+            ->whereBetween('tanggal_transaksi', [$bulanIni->toDateString(),today()->toDateString()]);
+        $totalPenjualanBulanIni = (float) (clone $monthly)->sum('total_harga');
+        $pembayaranSah = Pembayaran::where('status_verifikasi','tervalidasi')
+            ->whereIn('penjualan_id', (clone $monthly)->select('id'))->sum('nominal');
         $komposisiPenjualan = [
-            'ready_stock' => Penjualan::query()
-                ->where('jenis_penjualan', 'ready_stock')
-                ->whereNotIn('status', [StatusPenjualan::DRAF->value, StatusPenjualan::DIBATALKAN->value])
-                ->count(),
-            'custom' => Penjualan::query()
-                ->where('jenis_penjualan', 'custom')
-                ->whereNotIn('status', [StatusPenjualan::DRAF->value, StatusPenjualan::DIBATALKAN->value])
-                ->count(),
+            'ready_stock' => (clone $monthly)->where('jenis_penjualan','ready_stock')->count(),
+            'custom' => (clone $monthly)->where('jenis_penjualan','custom')->count(),
         ];
 
         $penjualanBelumTerpenuhi = Penjualan::query()
@@ -69,6 +64,7 @@ class RoleDashboardController extends Controller
             ->count();
 
         $qcAgg = PemeriksaanQc::query()
+            ->whereBetween('waktu_selesai',[$bulanIni,now()])
             ->selectRaw('COALESCE(SUM(qty_diperiksa), 0) as total_diperiksa, COALESCE(SUM(qty_gagal), 0) as total_gagal')
             ->first();
 
@@ -77,6 +73,7 @@ class RoleDashboardController extends Controller
             : 0.0;
 
         $rusakPermanenTotal = (int) RusakPermanen::query()
+            ->whereBetween('diputuskan_at',[$bulanIni,now()])
             ->where('status', 'disetujui')
             ->sum('qty_rusak');
 
@@ -112,6 +109,7 @@ class RoleDashboardController extends Controller
 
         return view('dashboards.pimpinan', compact(
             'totalPenjualanBulanIni',
+            'pembayaranSah',
             'komposisiPenjualan',
             'penjualanBelumTerpenuhi',
             'spkAktif',
@@ -217,15 +215,14 @@ class RoleDashboardController extends Controller
         $pekerjaanSaya = PenugasanOperator::query()
             ->with(['spkTahap.spkProduksi'])
             ->where('operator_id', $userId)
+            ->whereHas('spkTahap.spkProduksi', fn ($q) => $q->whereNotIn('status',['ditutup','diserahkan']))
             ->whereIn('status', ['ditugaskan', 'berjalan'])
             ->orderByDesc('ditugaskan_at')
             ->get();
 
         $reworkSaya = Rework::query()
             ->with(['spkTahap.spkProduksi', 'pemeriksaanQc'])
-            ->where(function ($query) use ($userId) {
-                $query->where('ditugaskan_ke', $userId)->orWhereNull('ditugaskan_ke');
-            })
+            ->where('ditugaskan_ke', $userId)
             ->whereIn('status', ['menunggu_perbaikan', 'sedang_diperbaiki'])
             ->orderByDesc('created_at')
             ->limit(8)
@@ -246,7 +243,7 @@ class RoleDashboardController extends Controller
     public function stafQc(): View
     {
         $antreanQc = PengajuanQc::query()
-            ->with(['spkProduksi', 'spkTahap', 'pengaju'])
+            ->with(['spkProduksi', 'spkTahap', 'pengaju','pemeriksaanQc'])
             ->whereIn('status', [StatusQc::MENUNGGU_QC->value, StatusQc::SEDANG_DIPERIKSA->value])
             ->orderBy('waktu_pengajuan')
             ->limit(10)

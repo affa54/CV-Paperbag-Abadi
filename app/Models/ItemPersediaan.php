@@ -43,4 +43,12 @@ class ItemPersediaan extends Model
     {
         return $this->hasMany(Persediaan::class, 'item_persediaan_id');
     }
+    public function namaTampil(): string
+    {
+        if ($this->jenis_item === 'custom' && $this->detailPenjualan) {
+            return $this->detailPenjualan->nama_item_snapshot.' · '.$this->detailPenjualan->penjualan->nomor_penjualan;
+        }
+
+        return $this->bahanBaku?->nama ?? $this->produk?->nama ?? $this->kode_item;
+    }
 }

@@ -71,4 +71,13 @@ class KlaimSupplier extends Model
     {
         return $this->hasMany(PenggantianSupplier::class, 'klaim_supplier_id');
     }
+    public function sisaRetur(): float
+    {
+        return round($this->qty_gagal - $this->returSupplier()->sum('qty_retur'),4);
+    }
+
+    public function sisaPenggantian(): float
+    {
+        return round($this->returSupplier()->sum('qty_retur') - $this->penggantianSupplier()->sum('qty_pengganti_lolos') - $this->penggantianSupplier()->sum('qty_pengganti_gagal'),4);
+    }
 }

@@ -55,7 +55,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Kewenangan lintas modul utama
         Gate::define('manage-users', fn (User $user) => $user->hasRole(RoleCode::ASISTEN_PIMPINAN));
-        Gate::define('manage-pricing', fn (User $user) => $user->hasRole(RoleCode::ASISTEN_PIMPINAN));
+        Gate::define('manage-pricing', fn (User $user) => $user->hasRole(RoleCode::ASISTEN_PIMPINAN, RoleCode::PIMPINAN));
+        Gate::define('approve-pricing', fn (User $user) => $user->hasRole(RoleCode::PIMPINAN));
         Gate::define('approve-pr', fn (User $user) => $user->hasRole(RoleCode::ASISTEN_PIMPINAN));
         Gate::define('approve-stock-adjustment', fn (User $user) => $user->hasRole(RoleCode::ASISTEN_PIMPINAN));
         Gate::define('verify-payment', fn (User $user) => $user->hasRole(RoleCode::ASISTEN_PIMPINAN));

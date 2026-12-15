@@ -22,7 +22,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\View\View;
-use Throwable;
 
 class GudangController extends Controller
 {
@@ -84,7 +83,7 @@ class GudangController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::PETUGAS_GUDANG, RoleCode::KEPALA_GUDANG, RoleCode::PIMPINAN), 403);
 
         $permintaan = PermintaanBahan::query()
-            ->with(['spkProduksi', 'detailPermintaan.bahanBaku.satuan', 'penyerahanBahan'])
+            ->with(['spkProduksi', 'detailPermintaan.bahanBaku.satuan', 'penyerahanBahan', 'detailPermintaan.bahanBaku.itemPersediaan.persediaan.lokasiPenyimpanan'])
             ->orderByRaw("CASE WHEN status IN ('menunggu_gudang', 'diserahkan_sebagian') THEN 0 ELSE 1 END")
             ->orderBy('tanggal_dibutuhkan')
             ->paginate(10);
@@ -104,19 +103,15 @@ class GudangController extends Controller
             'items.*.qty_diserahkan' => ['required', 'numeric', 'min:0'],
         ]);
 
-        try {
-            $doc = $warehouseService->issueMaterials(
-                $permintaan,
-                $validated['items'],
-                $validated['diterima_oleh_nama'],
-                $validated['catatan'] ?? null,
-                $request->user()
-            );
+        $doc = $warehouseService->issueMaterials(
+            $permintaan,
+            $validated['items'],
+            $validated['diterima_oleh_nama'],
+            $validated['catatan'] ?? null,
+            $request->user()
+        );
 
-            return back()->with('status', "Penyerahan bahan {$doc->nomor_penyerahan} berhasil dikonfirmasi.");
-        } catch (Throwable $e) {
-            return back()->with('error', $e->getMessage());
-        }
+        return back()->with('status', "Penyerahan bahan {$doc->nomor_penyerahan} berhasil dikonfirmasi.");
     }
 
     public function pengembalianBahanIndex(): View
@@ -124,7 +119,7 @@ class GudangController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::PETUGAS_GUDANG, RoleCode::KEPALA_GUDANG, RoleCode::PIMPINAN), 403);
 
         $pengembalian = PengembalianBahan::query()
-            ->with(['spkProduksi', 'detailPengembalian.bahanBaku.satuan', 'pengaju'])
+            ->with(['spkProduksi', 'detailPengembalian.bahanBaku.satuan', 'pengaju','konfirmator','detailPengembalian.detailPenyerahan.penyerahanBahan','detailPengembalian.lokasiPenyimpanan'])
             ->latest()
             ->paginate(10);
 
@@ -146,12 +141,8 @@ class GudangController extends Controller
             'items.*.lokasi_penyimpanan_id' => ['nullable', 'exists:lokasi_penyimpanan,id'],
         ]);
 
-        try {
-            $warehouseService->confirmMaterialReturn($pengembalian, $validated['items'], $validated['catatan_gudang'] ?? null, $request->user());
-            return back()->with('status', "Pengembalian bahan {$pengembalian->nomor_pengembalian} berhasil dikonfirmasi.");
-        } catch (Throwable $e) {
-            return back()->with('error', $e->getMessage());
-        }
+        $warehouseService->confirmMaterialReturn($pengembalian, $validated['items'], $validated['catatan_gudang'] ?? null, $request->user());
+        return back()->with('status', "Pengembalian bahan {$pengembalian->nomor_pengembalian} berhasil dikonfirmasi.");
     }
 
     public function penerimaanHasilIndex(): View
@@ -159,7 +150,7 @@ class GudangController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::PETUGAS_GUDANG, RoleCode::KEPALA_GUDANG, RoleCode::PIMPINAN), 403);
 
         $serahTerima = SerahTerimaProduksi::query()
-            ->with(['spkProduksi.produk', 'detailSerahTerima.hasilProduksi', 'pengaju'])
+            ->with(['spkProduksi.produk', 'detailSerahTerima.hasilProduksi', 'pengaju','penerima','detailSerahTerima.lokasiPenyimpanan'])
             ->latest()
             ->paginate(10);
 
@@ -180,12 +171,8 @@ class GudangController extends Controller
             'items.*.lokasi_penyimpanan_id' => ['nullable', 'exists:lokasi_penyimpanan,id'],
         ]);
 
-        try {
-            $warehouseService->confirmProductionHandover($serahTerima, $validated['items'], $validated['catatan_gudang'] ?? null, $request->user());
-            return back()->with('status', "Penerimaan hasil {$serahTerima->nomor_serah_terima} berhasil dikonfirmasi.");
-        } catch (Throwable $e) {
-            return back()->with('error', $e->getMessage());
-        }
+        $warehouseService->confirmProductionHandover($serahTerima, $validated['items'], $validated['catatan_gudang'] ?? null, $request->user());
+        return back()->with('status', "Penerimaan hasil {$serahTerima->nomor_serah_terima} berhasil dikonfirmasi.");
     }
 
     public function penyiapanIndex(): View
@@ -211,14 +198,12 @@ class GudangController extends Controller
             'items.*.detail_penyiapan_id' => ['required', 'exists:detail_penyiapan,id'],
             'items.*.qty_diambil' => ['required', 'integer', 'min:0'],
             'items.*.qty_dikemas' => ['required', 'integer', 'min:0'],
+            'items.*.checklist_picking' => ['required','boolean'],
+            'items.*.checklist_packing' => ['required','boolean'],
         ]);
 
-        try {
-            $warehouseService->updatePickingPacking($penyiapan, $validated['items'], $validated['catatan_kemasan'] ?? null, $request->user());
-            return back()->with('status', "Picking & packing {$penyiapan->nomor_penyiapan} diperbarui.");
-        } catch (Throwable $e) {
-            return back()->with('error', $e->getMessage());
-        }
+        $warehouseService->updatePickingPacking($penyiapan, $validated['items'], $validated['catatan_kemasan'] ?? null, $request->user());
+        return back()->with('status', "Picking & packing {$penyiapan->nomor_penyiapan} diperbarui.");
     }
 
     public function confirmDispatch(Request $request, PenyiapanBarang $penyiapan, WarehouseService $warehouseService): RedirectResponse
@@ -232,12 +217,8 @@ class GudangController extends Controller
             'catatan' => ['nullable', 'string'],
         ]);
 
-        try {
-            $pengeluaran = $warehouseService->confirmDispatch($penyiapan, $validated, $request->user());
-            return back()->with('status', "Pengeluaran barang dikonfirmasi. Surat Jalan {$pengeluaran->nomor_surat_jalan} diterbitkan.");
-        } catch (Throwable $e) {
-            return back()->with('error', $e->getMessage());
-        }
+        $pengeluaran = $warehouseService->confirmDispatch($penyiapan, $validated, $request->user());
+        return back()->with('status', "Pengeluaran barang dikonfirmasi. Surat Jalan {$pengeluaran->nomor_surat_jalan} diterbitkan.");
     }
 
     public function suratJalanPdf(PengeluaranBarang $pengeluaran): Response
@@ -260,14 +241,13 @@ class GudangController extends Controller
         abort_unless(auth()->user()->hasRole(RoleCode::KEPALA_GUDANG, RoleCode::ASISTEN_PIMPINAN, RoleCode::PIMPINAN), 403);
 
         $opnameList = StockOpname::query()
-            ->with(['lokasiPenyimpanan', 'pembuat', 'penyetuju', 'detailOpname.persediaan.itemPersediaan.bahanBaku', 'detailOpname.persediaan.itemPersediaan.produk'])
+            ->with(['lokasiPenyimpanan', 'pembuat', 'penyetuju', 'detailOpname.persediaan.lokasiPenyimpanan', 'detailOpname.persediaan.itemPersediaan.bahanBaku', 'detailOpname.persediaan.itemPersediaan.produk'])
             ->latest()
             ->paginate(10);
 
         $persediaanList = Persediaan::query()
             ->with(['itemPersediaan.bahanBaku', 'itemPersediaan.produk', 'lokasiPenyimpanan'])
             ->orderBy('id')
-            ->limit(40)
             ->get();
 
         $lokasiList = LokasiPenyimpanan::query()->where('is_active', true)->orderBy('nama')->get();
@@ -290,20 +270,16 @@ class GudangController extends Controller
             'items.*.alasan' => ['nullable', 'string'],
         ]);
 
-        try {
-            $opname = $warehouseService->createStockOpname(
-                $validated['items'],
-                $validated['lokasi_penyimpanan_id'] ?? null,
-                $validated['tanggal_opname'],
-                $validated['catatan'] ?? null,
-                (bool) $validated['ajukan'],
-                $request->user()
-            );
+        $opname = $warehouseService->createStockOpname(
+            $validated['items'],
+            $validated['lokasi_penyimpanan_id'] ?? null,
+            $validated['tanggal_opname'],
+            $validated['catatan'] ?? null,
+            (bool) $validated['ajukan'],
+            $request->user()
+        );
 
-            return back()->with('status', "Stock opname {$opname->nomor_opname} berhasil dicatat.");
-        } catch (Throwable $e) {
-            return back()->with('error', $e->getMessage());
-        }
+        return back()->with('status', "Stock opname {$opname->nomor_opname} berhasil dicatat.");
     }
 
     public function approveOpname(Request $request, StockOpname $opname, WarehouseService $warehouseService): RedirectResponse
@@ -315,12 +291,8 @@ class GudangController extends Controller
             'catatan_persetujuan' => ['nullable', 'string'],
         ]);
 
-        try {
-            $warehouseService->approveStockOpname($opname, $validated['decision'], $validated['catatan_persetujuan'] ?? null, $request->user());
-            return back()->with('status', "Stock opname {$opname->nomor_opname} telah {$validated['decision']}.");
-        } catch (Throwable $e) {
-            return back()->with('error', $e->getMessage());
-        }
+        $warehouseService->approveStockOpname($opname, $validated['decision'], $validated['catatan_persetujuan'] ?? null, $request->user());
+        return back()->with('status', "Stock opname {$opname->nomor_opname} telah {$validated['decision']}.");
     }
 
     public function pembatalanIndex(): View
@@ -344,11 +316,7 @@ class GudangController extends Controller
             'catatan_konfirmasi' => ['nullable', 'string'],
         ]);
 
-        try {
-            $salesService->confirmCancellation($pembatalan, (bool) $validated['approve'], $validated['catatan_konfirmasi'] ?? null, $request->user());
-            return back()->with('status', "Konfirmasi pembatalan {$pembatalan->nomor_pembatalan} diproses.");
-        } catch (Throwable $e) {
-            return back()->with('error', $e->getMessage());
-        }
+        $salesService->confirmCancellation($pembatalan, (bool) $validated['approve'], $validated['catatan_konfirmasi'] ?? null, $request->user());
+        return back()->with('status', "Konfirmasi pembatalan {$pembatalan->nomor_pembatalan} diproses.");
     }
 }

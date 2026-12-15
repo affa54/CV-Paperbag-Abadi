@@ -18,7 +18,13 @@
                         {{ ucfirst(str_replace('_', ' ', $req->status)) }}
                     </x-ui.badge>
                 </div>
-
+                @if($design = $rev?->desainSah())
+                    <p>Spesifikasi v{{ $rev->versi }} · Desain sah v{{ $design->versi_desain }}</p>
+                    <x-ui.berkas jenis="desain" :id="$design->id" :path="$design->file_path" :label="$design->nama_file_asli" />
+                @else
+                    <p class="text-sm text-amber-800">Desain atau bukti belum tersedia untuk validasi.</p>
+                @endif
+                <p class="text-sm mb-3">{{ $req->catatan_validasi }}</p>
                 <div class="grid grid-cols-3 gap-2 p-3 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB] text-xs mb-4">
                     <div><span class="text-[#6B7280] block">Ukuran</span><strong>{{ $rev?->panjang_cm }}×{{ $rev?->lebar_cm }}×{{ $rev?->tinggi_cm }} cm</strong></div>
                     <div><span class="text-[#6B7280] block">Jumlah</span><strong>{{ number_format($req->jumlah_target) }} pcs</strong></div>
@@ -34,9 +40,9 @@
                         </form>
                         <form method="POST" action="{{ route('produksi.permintaan.validate', $req) }}">
                             @csrf
-                            <input type="hidden" name="decision" value="dikembalikan">
-                            <input type="hidden" name="catatan_validasi" value="Perlu perbaikan spesifikasi dari Penjualan">
-                            <x-ui.button type="submit" size="sm" variant="secondary">Kembalikan ke Penjualan</x-ui.button>
+                            <x-ui.input label="Alasan pengembalian atau penolakan" name="catatan_validasi" required />
+                            <x-ui.button type="submit" name="decision" value="dikembalikan" size="sm" variant="secondary">Kembalikan ke Penjualan</x-ui.button>
+                            <x-ui.button type="submit" name="decision" value="ditolak" size="sm" variant="danger">Tolak kebutuhan</x-ui.button>
                         </form>
                     @elseif($req->status === 'disetujui' && ! $req->spkProduksi && auth()->user()->can('manage-spk'))
                         <x-ui.button size="sm" variant="accent" icon="clipboard-list" x-data="" x-on:click="$dispatch('open-modal', 'modal-terbit-spk-{{ $req->id }}')">

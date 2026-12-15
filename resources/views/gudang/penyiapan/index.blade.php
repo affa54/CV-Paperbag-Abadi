@@ -51,6 +51,12 @@
                                 <x-ui.input label="Qty Diambil" name="items[{{ $idx }}][qty_diambil]" type="number" :value="$det->qty_diperlukan" suffix="pcs" required />
                                 <x-ui.input label="Qty Dikemas" name="items[{{ $idx }}][qty_dikemas]" type="number" :value="$det->qty_diperlukan" suffix="pcs" required />
                                 <x-ui.input label="Kondisi Kemasan" name="items[{{ $idx }}][kondisi_kemasan]" value="Baik & Rapi" />
+                        @foreach(['checklist_picking' => 'Sudah diambil', 'checklist_packing' => 'Sudah dikemas'] as $key => $label)
+                            <label class="text-sm">
+                                <input type="hidden" name="items[{{ $idx }}][{{ $key }}]" value="0">
+                                <input type="checkbox" name="items[{{ $idx }}][{{ $key }}]" value="1" @checked($det->$key)> {{ $label }}
+                            </label>
+                        @endforeach
                             </div>
                         @endforeach
                         <x-ui.button type="submit" variant="primary" size="sm">Selesaikan Ambil & Kemas Barang</x-ui.button>
@@ -68,5 +74,6 @@
         @empty
             <x-ui.card><x-ui.empty-state icon="scan-barcode" title="Belum ada antrean penyiapan barang" /></x-ui.card>
         @endforelse
+        <x-ui.pagination :paginator="$penyiapanList" />
     </div>
 </x-layouts.app>

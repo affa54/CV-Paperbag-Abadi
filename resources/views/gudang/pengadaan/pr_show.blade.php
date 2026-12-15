@@ -6,11 +6,15 @@
 >
     <x-slot:primaryAction>
         <x-ui.badge :variant="$pr->status->badgeVariant()">{{ $pr->status->label() }}</x-ui.badge>
+        @if($pr->status === \App\Enums\StatusPengadaan::DRAF && auth()->user()->can('manage-warehouse-procurement'))
+            <form method="POST" action="{{ route('gudang.pr.submit', $pr) }}">@csrf <x-ui.button type="submit">Ajukan PR</x-ui.button></form>
+        @endif
     </x-slot:primaryAction>
 
     <div class="space-y-6">
         <x-ui.card title="Rincian Bahan & Persetujuan Asisten Pimpinan">
-            @if(in_array($pr->status, [\App\Enums\StatusPengadaan::DRAF, \App\Enums\StatusPengadaan::MENUNGGU_PERSETUJUAN]) && auth()->user()->can('approve-pr'))
+            <p class="mb-3 text-sm">{{ $pr->alasan }} · Dibutuhkan {{ $pr->tanggal_dibutuhkan?->format('d/m/Y') }} · {{ $pr->penyetuju?->name }} {{ $pr->catatan_keputusan }}</p>
+            @if($pr->status === \App\Enums\StatusPengadaan::MENUNGGU_PERSETUJUAN && auth()->user()->can('approve-pr'))
                 <form method="POST" action="{{ route('gudang.pr.decide', $pr) }}" class="space-y-4">
                     @csrf
                     <x-ui.table :headers="['Bahan Baku', 'Stok Saat Pengajuan', 'Qty Diminta', 'Qty Disetujui']">

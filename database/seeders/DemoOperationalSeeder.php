@@ -41,6 +41,7 @@ class DemoOperationalSeeder extends Seeder
             return;
         }
 
+        $pimpinan = User::query()->where('email', 'pimpinan@paperbagabadi.test')->firstOrFail();
         $asisten = User::query()->where('email', 'asisten@paperbagabadi.test')->firstOrFail();
         $adminPenjualan = User::query()->where('email', 'penjualan@paperbagabadi.test')->firstOrFail();
         $kepalaProduksi = User::query()->where('email', 'kepala.produksi@paperbagabadi.test')->firstOrFail();
@@ -165,9 +166,9 @@ class DemoOperationalSeeder extends Seeder
             'created_by' => $asisten->id,
         ]);
 
-        HargaProduk::create(['produk_id' => $produk1->id, 'min_qty' => 1, 'harga_satuan' => 2500, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $asisten->id]);
-        HargaProduk::create(['produk_id' => $produk2->id, 'min_qty' => 1, 'harga_satuan' => 3200, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $asisten->id]);
-        HargaProduk::create(['produk_id' => $produk3->id, 'min_qty' => 1, 'harga_satuan' => 4500, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $asisten->id]);
+        HargaProduk::create(['produk_id' => $produk1->id, 'min_qty' => 1, 'harga_satuan' => 2500, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $pimpinan->id]);
+        HargaProduk::create(['produk_id' => $produk2->id, 'min_qty' => 1, 'harga_satuan' => 3200, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $pimpinan->id]);
+        HargaProduk::create(['produk_id' => $produk3->id, 'min_qty' => 1, 'harga_satuan' => 4500, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $pimpinan->id]);
 
         // 3. Master Bahan Baku, Supplier, Mesin
         $bbKraft = BahanBaku::create(['kode_bahan' => 'BB-KRF-150', 'nama' => 'Kertas Kraft Coklat 150gsm (Plano)', 'kategori' => 'kertas', 'satuan_id' => $lbr->id, 'lokasi_default_id' => $rakBb1->id, 'stok_minimum' => 300, 'lead_time_hari' => 3]);
@@ -184,17 +185,17 @@ class DemoOperationalSeeder extends Seeder
         Mesin::create(['kode_mesin' => 'MSN-LPT-01', 'nama' => 'Mesin Pon & Lipat Otomatis', 'jenis' => 'Finishing', 'kapasitas_per_jam' => 600, 'status' => 'aktif']);
 
         // 4. Harga Dasar & Opsi Tarif Custom
-        HargaDasarCustom::create(['kode_aturan' => 'HDC-STD', 'nama_aturan' => 'Harga Dasar Paperbag Custom Standar', 'min_qty' => 1, 'harga_dasar_per_pcs' => 3800, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $asisten->id]);
+        HargaDasarCustom::create(['kode_aturan' => 'HDC-STD', 'nama_aturan' => 'Harga Dasar Paperbag Custom Standar', 'min_qty' => 1, 'harga_dasar_per_pcs' => 3800, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $pimpinan->id]);
 
         $opsiCetak = OpsiCustom::create(['kategori' => 'cetakan', 'kode_opsi' => 'CTK-2W', 'nama_opsi' => 'Cetak Offset 2 Warna']);
         $opsiTali = OpsiCustom::create(['kategori' => 'tali', 'kode_opsi' => 'TLI-KUR', 'nama_opsi' => 'Tali Kur Premium + Mata Ayam']);
         $opsiFinish = OpsiCustom::create(['kategori' => 'finishing', 'kode_opsi' => 'FNS-DOFF', 'nama_opsi' => 'Laminasi Doff']);
         $opsiDesain = OpsiCustom::create(['kategori' => 'desain', 'kode_opsi' => 'DSN-JASA', 'nama_opsi' => 'Jasa Desain & Setup Plat']);
 
-        TarifCustom::create(['opsi_custom_id' => $opsiCetak->id, 'tipe_tarif' => 'per_pcs', 'min_qty' => 1, 'nominal' => 600, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $asisten->id]);
-        TarifCustom::create(['opsi_custom_id' => $opsiTali->id, 'tipe_tarif' => 'per_pcs', 'min_qty' => 1, 'nominal' => 450, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $asisten->id]);
-        TarifCustom::create(['opsi_custom_id' => $opsiFinish->id, 'tipe_tarif' => 'per_pcs', 'min_qty' => 1, 'nominal' => 500, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $asisten->id]);
-        TarifCustom::create(['opsi_custom_id' => $opsiDesain->id, 'tipe_tarif' => 'biaya_tetap', 'min_qty' => 1, 'nominal' => 150000, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $asisten->id]);
+        TarifCustom::create(['opsi_custom_id' => $opsiCetak->id, 'tipe_tarif' => 'per_pcs', 'min_qty' => 1, 'nominal' => 600, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $pimpinan->id]);
+        TarifCustom::create(['opsi_custom_id' => $opsiTali->id, 'tipe_tarif' => 'per_pcs', 'min_qty' => 1, 'nominal' => 450, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $pimpinan->id]);
+        TarifCustom::create(['opsi_custom_id' => $opsiFinish->id, 'tipe_tarif' => 'per_pcs', 'min_qty' => 1, 'nominal' => 500, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $pimpinan->id]);
+        TarifCustom::create(['opsi_custom_id' => $opsiDesain->id, 'tipe_tarif' => 'biaya_tetap', 'min_qty' => 1, 'nominal' => 150000, 'berlaku_mulai' => now()->subDays(10)->toDateString(), 'is_active' => true, 'ditetapkan_oleh' => $pimpinan->id]);
 
         // 5. Saldo Awal Persediaan Gudang (termasuk stok tali di bawah minimum)
         $stockService->receiveGoodStock($stockService->ensureItemForBahan($bbKraft), $rakBb1->id, 1200, 'App\Models\BahanBaku', $bbKraft->id, 'SALDO-AWAL-01', $kepalaGudang, 'Saldo awal bahan baku');
@@ -259,7 +260,7 @@ class DemoOperationalSeeder extends Seeder
         ], null, $adminPenjualan);
 
         // 8. Skenario 3: Custom Order -> Validasi -> SPK -> BOM -> Permintaan Bahan -> Progres -> Pengajuan QC
-        $pjlCustom = $salesService->createCustomOrder([
+        $salesService->createCustomOrder([
             'pelanggan_id' => $pelanggan3->id,
             'sumber_pelayanan' => 'whatsapp',
             'metode_penyerahan' => 'dikirim',
@@ -278,38 +279,21 @@ class DemoOperationalSeeder extends Seeder
             'opsi_ids' => [$opsiCetak->id, $opsiTali->id, $opsiFinish->id, $opsiDesain->id],
         ], null, $adminPenjualan);
 
-        // Tambah desain dummy file path record & persetujuan pelanggan
-        $revisiCustom = $pjlCustom->detailPenjualan()->firstOrFail()->revisiAktif()->firstOrFail();
-        $revisiCustom->desainCustom()->create([
-            'versi_desain' => 1,
-            'file_path' => 'desain_custom/kartika-v1.pdf',
-            'nama_file_asli' => 'desain-kartika-v1.pdf',
-            'status_desain' => 'disetujui',
-            'diunggah_oleh' => $adminPenjualan->id,
-        ]);
-        $salesService->recordCustomerApproval($pjlCustom, [
-            'kanal_persetujuan' => 'whatsapp',
-            'disetujui_pada' => now()->subDay(),
-            'catatan' => 'ACC desain & harga via WhatsApp',
-        ], null, $adminPenjualan);
-        $salesService->sahkanCustom($pjlCustom, $adminPenjualan);
-
-        $permintaanProd = $pjlCustom->detailPenjualan()->firstOrFail()->permintaanProduksi()->firstOrFail();
-        $spkService->validatePermintaanCustom($permintaanProd, 'disetujui', 'Spesifikasi lengkap dan siap produksi', $kepalaProduksi);
-
+        // Skenario produksi terpisah. Pesanan Custom menunggu desain dan bukti asli.
         $allTahapIds = TahapProduksi::query()->orderBy('urutan_default')->pluck('id')->all();
-        $spkCustom = $spkService->issueSpkCustom($permintaanProd, [
+        $spkBatch = $spkService->issueSpkRestock($produk3, [
+            'jumlah_target' => 500,
             'prioritas' => 'tinggi',
             'tanggal_target_selesai' => now()->addDays(5)->toDateString(),
-            'instruksi_kerja' => 'Pastikan warna logo sesuai panduan merek Kartika.',
+            'instruksi_kerja' => 'Periksa mutu cetakan pada batch pertama.',
         ], $allTahapIds, $kepalaProduksi);
 
-        $bomCustom = $bomService->saveBom($spkCustom, [
+        $bomBatch = $bomService->saveBom($spkBatch, [
             ['bahan_baku_id' => $bbArt->id, 'kebutuhan_per_unit' => 0.5, 'toleransi_persen' => 5],
             ['bahan_baku_id' => $bbTali->id, 'kebutuhan_per_unit' => 0.02, 'toleransi_persen' => 0],
-        ], 'BOM versi 1 untuk SPK Custom Kartika', $kepalaProduksi);
+        ], 'BOM versi 1 untuk restock', $kepalaProduksi);
 
-        $reqBahan = $bomService->createMaterialRequest($spkCustom, $bomCustom->detailBom->map(fn ($d) => [
+        $reqBahan = $bomService->createMaterialRequest($spkBatch, $bomBatch->detailBom->map(fn ($d) => [
             'bahan_baku_id' => $d->bahan_baku_id,
             'detail_bom_id' => $d->id,
             'qty_diminta' => $d->kebutuhan_total,
@@ -320,9 +304,10 @@ class DemoOperationalSeeder extends Seeder
             'qty_diserahkan' => round((float) $d->qty_diminta * 0.5, 2),
         ])->all(), $operator->name, 'Penyerahan tahap 1', $petugasGudang);
 
-        $tahapCetak = $spkCustom->tahapan->firstWhere('titik_qc_kode', 'qc_hasil_cetak');
+        $tahapCetak = $spkBatch->tahapan->firstWhere('titik_qc_kode', 'qc_hasil_cetak');
         if ($tahapCetak) {
             $spkService->assignOperators($tahapCetak, [$operator->id], 'Cetak 500 lembar awal', $kepalaProduksi);
+            $tahapCetak->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 250, 'qty_selesai' => 250]);
             $qcService->submitForQc($tahapCetak, 250, 'Batch 1 hasil cetak siap diperiksa', $operator);
         }
 
@@ -332,16 +317,20 @@ class DemoOperationalSeeder extends Seeder
             'prioritas' => 'normal',
             'tanggal_target_selesai' => now()->addDays(4)->toDateString(),
             'instruksi_kerja' => 'Restock gudang ukuran besar',
-        ], TahapProduksi::query()->where('wajib_default', true)->pluck('id')->all(), $kepalaProduksi);
+        ], TahapProduksi::query()->where('kode_tahap', 'PRA_PACKING')->pluck('id')->all(), $kepalaProduksi);
 
         $tahapPraPacking = $spkRestock->tahapan->firstWhere('titik_qc_kode', 'qc_pra_packing');
         if ($tahapPraPacking) {
             $spkService->assignOperators($tahapPraPacking, [$operator->id], 'Proses pra-packing', $kepalaProduksi);
+            $tahapPraPacking->progresProduksi()->create(['operator_id' => $operator->id, 'waktu_mulai' => now()->subHour(), 'waktu_selesai' => now(), 'qty_dikerjakan' => 300, 'qty_selesai' => 300]);
             $qcr = $qcService->submitForQc($tahapPraPacking, 300, 'Batch lengkap siap QC Pra-Packing', $operator);
             $qcService->recordInspection($qcr, [
                 'qty_diperiksa' => 300,
                 'qty_lolos' => 280,
                 'qty_gagal' => 20,
+            'kategori_cacat_id' => \App\Models\KategoriCacat::firstOrFail()->id,
+            'catatan' => 'Periksa sambungan lem',
+            'tindakan_disarankan' => 'rework',
                 'dugaan_penyebab' => 'Lem ujung kurang rapat',
                 'instruksi_perbaikan' => 'Lem ulang 20 pcs dan ajukan QC ulang',
             ], null, $stafQc);

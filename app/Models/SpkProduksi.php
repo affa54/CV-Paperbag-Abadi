@@ -121,4 +121,17 @@ class SpkProduksi extends Model
     {
         return $this->hasMany(PengembalianBahan::class, 'spk_produksi_id');
     }
+    public function ditugaskanKe(User $operator): bool
+    {
+        return $this->tahapan()->whereHas('penugasanOperator', fn ($query) => $query->where('operator_id', $operator->id))->exists();
+    }
+    public function ensureOpen(): void
+    {
+        if (in_array($this->status, [StatusSpk::DITUTUP, StatusSpk::DISERAHKAN], true)) {
+            throw new \RuntimeException('SPK sudah diserahkan atau ditutup.');
+        }
+        if ($this->jenis_spk === 'custom' && ! $this->permintaanProduksi?->revisiCustom?->desainSah()) {
+            throw new \RuntimeException('Desain dan bukti persetujuan sah diperlukan sebelum melanjutkan produksi.');
+        }
+    }
 }

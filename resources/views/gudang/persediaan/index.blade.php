@@ -22,7 +22,7 @@
                 @php
                     $item = $p->itemPersediaan;
                     $namaItem = $item?->bahanBaku?->nama
-                        ?? $item?->produk?->nama
+                            ?? ($item?->jenis_item !== 'custom' ? $item?->produk?->nama : null)
                         ?? ($item?->detailPenjualan ? $item->detailPenjualan->nama_item_snapshot.' ('.$item->detailPenjualan->penjualan?->nomor_penjualan.')' : '-');
                     $satuan = $item?->satuan?->kode ?? '';
                 @endphp
