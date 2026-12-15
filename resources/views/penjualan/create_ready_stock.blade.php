@@ -29,7 +29,7 @@
             </x-ui.alamat>
         </x-ui.card>
 
-        <div class="grid xl:grid-cols-[minmax(0,1fr)_20rem] items-start gap-5">
+        <div class="grid xl:grid-cols-[minmax(0,1fr)_22rem] items-start gap-5">
             <x-ui.card title="Produk pesanan">
                 <x-slot:actions>
                     <x-ui.button size="sm" icon="plus" variant="secondary" x-on:click="items.push({produk_id:'', jumlah_pcs:1})"
@@ -71,7 +71,7 @@
                                         x-text="[products[row.produk_id]?.code, products[row.produk_id]?.size, products[row.produk_id]?.material, products[row.produk_id]?.stock.toLocaleString('id-ID') + ' pcs tersedia'].join(' · ')"></span>
                                 </label>
                             </div>
-                            <div class="mt-4 grid grid-cols-[minmax(4rem,5rem)_1fr_1.25fr] gap-2 text-sm items-center">
+                            <div class="mt-4 grid grid-cols-[minmax(5rem,6rem)_minmax(0,1fr)_minmax(0,1.25fr)] gap-3 rounded-lg bg-canvas px-3 py-3 text-sm items-center">
                                 <label class="text-xs text-slate-600">Jumlah (pcs)
                                     <input type="number" required min="1" step="1" :name="'items[' + index + '][jumlah_pcs]'"
                                         x-model.number="row.jumlah_pcs" class="block w-full rounded-lg border border-line p-2.5 text-sm mt-1.5 text-ink">
@@ -94,13 +94,13 @@
                 </div>
             </x-ui.card>
             <x-ui.card title="Ringkasan pesanan" class="xl:sticky xl:top-20">
-                <div class="space-y-4">
-                    <div class="flex justify-between text-sm"><span>Subtotal</span><strong x-text="rupiah(subtotal)"></strong></div>
+                <div class="space-y-5">
+                    <div class="flex items-center justify-between gap-3 text-sm"><span class="text-slate-600">Subtotal produk</span><strong class="tabular-nums" x-text="rupiah(subtotal)"></strong></div>
                     <x-ui.input label="Biaya tambahan (Rp)" name="biaya_tambahan" type="number" min="0" step="0.01" x-model.number="extra" />
                     <x-ui.input label="Diskon (Rp)" name="diskon" type="number" min="0" step="0.01" x-model.number="discount" />
                     <div class="border-t border-line pt-4" aria-live="polite">
                         <p class="text-sm text-slate-600">Total pesanan</p>
-                        <p class="text-2xl font-bold mt-1" x-text="missingPrice ? '—' : rupiah(total)"></p>
+                        <p class="mt-1 text-2xl font-bold tabular-nums" x-text="missingPrice ? '—' : rupiah(total)"></p>
                     </div>
                     <p class="text-xs leading-relaxed text-slate-600">Stok baru dialokasikan setelah pesanan disahkan.</p>
                     <div class="grid gap-2">

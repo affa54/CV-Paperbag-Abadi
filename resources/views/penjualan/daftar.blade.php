@@ -1,20 +1,16 @@
 <ul class="divide-y divide-line">
     @forelse($orders as $trx)
         <li>
-            <a href="{{ route('penjualan.show', $trx) }}" class="work-link group">
-                <div class="grid grid-cols-1 sm:grid-cols-[1.15fr_1fr_auto] gap-y-3 gap-x-5 sm:items-center flex-1">
+            <a href="{{ route('penjualan.show', $trx) }}" class="work-link group !py-3.5">
+                <div class="grid min-w-0 flex-1 grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-[minmax(0,1.25fr)_minmax(10rem,1fr)_auto] sm:items-center">
                     <div>
                         <strong class="group-hover:underline">{{ $trx->pelanggan?->nama }}</strong>
                         <small>{{ $trx->tanggal_transaksi->format('d/m/Y') }}</small>
-                        <details class="mt-1 text-xs text-slate-500" x-on:click.stop>
-                            <summary class="w-fit cursor-pointer">Lihat detail</summary>
-                            <span class="mt-1 block">Nomor pesanan {{ $trx->nomor_penjualan }}</span>
-                        </details>
                     </div>
                     <div>
                         <span class="text-sm font-medium">{{ $trx->jenis_penjualan === 'custom' ? 'Custom' : 'Ready Stock' }}</span>
                         <small>{{ $trx->metode_penyerahan === 'dikirim' ? 'Dikirim' : 'Ambil sendiri' }}</small>
-                        <strong class="mt-1 block text-sm text-[#253047]">Rp {{ number_format((float) $trx->total_harga, 0, ',', '.') }}</strong>
+                        <strong class="mt-1 block text-sm tabular-nums text-[#253047]">Rp {{ number_format((float) $trx->total_harga, 0, ',', '.') }}</strong>
                     </div>
                     <div class="sm:text-right">
                         <x-ui.badge :variant="$trx->status->badgeVariant()">{{ $trx->status->label() }}</x-ui.badge>
