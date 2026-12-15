@@ -16,29 +16,33 @@
             <x-ui.button :href="url()->current()" variant="secondary">Reset</x-ui.button>
         </form>
     </x-ui.card>
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <x-ui.stat-card label="SPK Custom / RESTOCK" value="{{ $ringkasan['spk_custom'] }} / {{ $ringkasan['spk_restock'] }}" icon="factory" />
-        <x-ui.stat-card label="Total Pemeriksaan / Gagal QC" value="{{ number_format($ringkasan['qc_diperiksa']) }} / {{ number_format($ringkasan['qc_gagal']) }}" icon="search-check" />
-        <x-ui.stat-card label="Total Dokumen Rework" value="{{ number_format($ringkasan['total_rework']) }}" icon="wrench" tone="warning" />
-        <x-ui.stat-card label="Produk Rusak Permanen" value="{{ number_format($ringkasan['total_rusak_permanen']) }} pcs" icon="x-octagon" tone="danger" />
-    </div>
+    <x-ui.card title="Hasil produksi dan pemeriksaan">
+        <p class="text-sm">{{ $ringkasan['spk_custom'] }} SPK untuk pesanan Custom dan {{ $ringkasan['spk_restock'] }} untuk menambah stok.</p>
+        @if($ringkasan['qc_diperiksa'])
+            <p class="mt-2"><strong>{{ number_format($ringkasan['qc_gagal'], 0, ',', '.') }} dari {{ number_format($ringkasan['qc_diperiksa'], 0, ',', '.') }} pemeriksaan unit</strong> dinyatakan gagal.</p>
+        @else
+            <p class="mt-2 text-sm">Belum ada pemeriksaan untuk SPK ini.</p>
+        @endif
+        <p class="mt-1 text-sm text-slate-600">{{ $ringkasan['total_rework'] }} dokumen perbaikan · {{ $ringkasan['total_rusak_permanen'] }} pcs rusak permanen</p>
+    </x-ui.card>
 
     <x-ui.card :padding="false">
-        <x-ui.table :headers="['No. SPK', 'Jenis', 'Produk', 'Target', 'Hasil Baik', 'Rusak Permanen', 'Diterima Gudang', 'Tenggat', 'Status']">
+        <x-ui.table :headers="['Produk dan SPK', 'Hasil baik', 'Diterima gudang', 'Tenggat', 'Status']">
             @forelse($spkRows as $s)
                 <tr>
-                    <td class="px-4 py-3 font-semibold">{{ $s->nomor_spk }}</td>
-                    <td class="px-4 py-3 uppercase text-xs font-semibold">{{ $s->jenis_spk }}</td>
-                    <td class="px-4 py-3">{{ $s->nama_produk_snapshot }}</td>
-                    <td class="px-4 py-3">{{ number_format($s->jumlah_target) }}</td>
-                    <td class="px-4 py-3 text-[#16A34A] font-semibold">{{ number_format($s->jumlah_selesai_baik) }}</td>
-                    <td class="px-4 py-3 text-[#DC2626]">{{ number_format($s->jumlah_rusak_permanen) }}</td>
+                    <td class="px-4 py-3"><a class="detail-link" href="{{ route('produksi.spk.show', $s) }}">{{ $s->nama_produk_snapshot }}</a>
+                        <p class="text-xs mt-1">{{ $s->nomor_spk }} · {{ ucfirst($s->jenis_spk) }}</p>
+                    </td>
+                    <td class="px-4 py-3">
+                        <strong>{{ $s->jumlah_selesai_baik }}</strong> dari {{ $s->jumlah_target }} pcs
+                        <p class="text-xs mt-1">{{ $s->jumlah_rusak_permanen }} rusak permanen</p>
+                    </td>
                     <td class="px-4 py-3 font-semibold">{{ number_format($s->serahTerimaProduksi->sum(fn($st) => $st->detailSerahTerima->sum('qty_diterima'))) }}</td>
                     <td class="px-4 py-3">{{ $s->tanggal_target_selesai?->format('d/m/Y') }}</td>
                     <td class="px-4 py-3"><x-ui.badge :variant="$s->status->badgeVariant()">{{ $s->status->label() }}</x-ui.badge></td>
                 </tr>
             @empty
-                <tr><td colspan="9"><x-ui.empty-state icon="factory" title="Belum ada data SPK" /></td></tr>
+                <tr><td colspan="5"><x-ui.empty-state icon="factory" title="Belum ada data SPK" /></td></tr>
             @endforelse
         </x-ui.table>
     </x-ui.card>

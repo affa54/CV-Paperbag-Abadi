@@ -22,7 +22,9 @@ class AuthAndRbacTest extends TestCase
 
     public function test_login_page_renders_and_public_register_is_disabled(): void
     {
-        $this->get('/login')->assertOk()->assertSee('CV Paperbag Abadi');
+        $this->get('/login')->assertOk()->assertSee('CV Paperbag Abadi')
+            ->assertViewHas('demoAccounts', fn ($accounts) => $accounts->isEmpty())
+            ->assertDontSee('data-account=', false);
         $this->get('/register')->assertNotFound();
     }
 

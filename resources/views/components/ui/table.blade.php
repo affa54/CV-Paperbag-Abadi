@@ -8,7 +8,7 @@
             <thead class="bg-[#F6F7FB]">
                 <tr>
                     @foreach($headers as $header)
-                        <th scope="col" class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#6B7280] whitespace-nowrap">
+                        <th scope="col" class="px-4 py-3 text-left text-xs font-semibold text-slate-600 whitespace-nowrap">
                             {{ $header }}
                         </th>
                     @endforeach

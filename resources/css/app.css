@@ -27,7 +27,7 @@
         background-color: #F6F7FB;
         color: #253047;
         font-family: var(--font-sans);
-        font-size: 15px;
+        font-size: 16px;
         line-height: 1.5;
         -webkit-font-smoothing: antialiased;
     }
@@ -66,4 +66,48 @@
         border: 1px solid var(--color-line);
         border-radius: .5rem;
     }
+}
+
+@layer base {
+    summary { cursor: pointer; }
+    input, select, textarea { accent-color: var(--color-brand); }
+    [id] { scroll-margin-top: 5rem; }
+    table td { vertical-align: middle; }
+    @media (prefers-reduced-motion: reduce) {
+        *, ::before, ::after { transition-duration: 0s; }
+    }
+}
+
+@layer components {
+    .work-link {
+        @apply flex items-center justify-between gap-3 px-5 py-4 text-sm hover:bg-canvas focus-visible:outline-offset-[-3px];
+    }
+    .work-link strong { @apply font-semibold text-ink; }
+    .work-link small { @apply block text-xs mt-1 leading-relaxed text-slate-600; }
+    .detail-link { @apply font-semibold text-brand underline underline-offset-4 decoration-slate-300 hover:decoration-brand; }
+    .section-tabs { @apply flex flex-wrap gap-x-5 gap-y-1 border-b border-slate-200; }
+    .section-tabs button { @apply text-sm text-slate-600 font-semibold py-3 border-b-[3px] border-transparent; }
+    .section-tabs button[aria-pressed="true"] { @apply border-accent text-ink; }
+    .quantity { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .quantity-track {
+        @apply block rounded-full w-full h-2 bg-slate-100 overflow-hidden appearance-none;
+        accent-color: var(--color-brand);
+    }
+    .quantity-track::-webkit-progress-bar { background: var(--color-canvas); }
+    .quantity-track::-webkit-progress-value { background: var(--color-brand); border-radius: 999px; }
+    .quantity-track::-moz-progress-bar { background: var(--color-brand); border-radius: 999px; }
+}
+
+.workspace main :is(.text-\[\#6B7280\], .text-muted) { color: #536177; }
+.workspace main :is(.text-\[\#D97706\], .text-warning) { color: #965208; }
+.workspace main :is(.text-\[\#16A34A\], .text-success) { color: #127147; }
+.workspace main :is(.text-\[11px\], .text-\[10px\]) { font-size: .75rem; }
+.workspace main form input:not([type="checkbox"], [type="radio"], [type="hidden"]),
+.workspace main form select, .workspace main form textarea { border-color: #cad1dc; }
+.workspace main form [aria-invalid="true"] { border-color: var(--color-danger) !important; }
+@media (width < 40rem) {
+    .workspace input, .workspace textarea, .workspace select { font-size: 1rem; }
+    .workspace main .grid > * { max-width: 100%; }
+    .workspace main table { min-width: max-content; }
+    .workspace main td { white-space: normal; max-width: 17rem; }
 }

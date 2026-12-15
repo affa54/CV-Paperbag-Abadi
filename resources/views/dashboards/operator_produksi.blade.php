@@ -1,16 +1,17 @@
 <x-layouts.app
     title="Pekerjaan Saya"
-    pageTitle="Pekerjaan Saya"
-    pageDescription="Daftar tahapan produksi dan perbaikan (rework) yang ditugaskan kepada Anda hari ini."
+    pageTitle="Pekerjaan saya"
+    pageDescription="Catat hasil produksi, ajukan pemeriksaan, dan tindak lanjuti perbaikan."
     :breadcrumbs="[['label' => 'Pekerjaan Saya']]"
 >
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <x-ui.stat-card label="Tugas Tahapan Aktif" value="{{ number_format($stats['tugas_aktif']) }}" hint="Penugasan dari Kepala Produksi" icon="play-circle" tone="info" />
-        <x-ui.stat-card label="Tugas Perbaikan (Rework)" value="{{ number_format($stats['rework_aktif']) }}" hint="Hasil gagal QC perlu diperbaiki" icon="wrench" :tone="$stats['rework_aktif'] > 0 ? 'warning' : 'default'" />
-        <x-ui.stat-card label="Menunggu Pemeriksaan QC" value="{{ number_format($stats['qc_menunggu']) }}" hint="Pengajuan QC Anda" icon="search-check" />
-    </div>
-
-    {{-- Mobile-friendly cards for Operator Produksi --}}
+    <x-slot:primaryAction>
+        <x-ui.button :href="route('produksi.operator.tasks')">Catat pekerjaan</x-ui.button>
+    </x-slot:primaryAction>
+    <x-ui.work-queue title="Status pekerjaan" :items="[
+        [$stats['rework_aktif'], 'Perbaikan harus ditindaklanjuti', '#perbaikan'],
+        [$stats['tugas_aktif'], 'Penugasan tahap aktif', route('produksi.operator.tasks')],
+        [$stats['qc_menunggu'], 'Pengajuan sedang menunggu hasil QC', route('produksi.operator.tasks')],
+    ]" />
     <x-ui.card title="Daftar Penugasan Tahap Produksi" subtitle="Catat progres pekerjaan dan ajukan pemeriksaan QC setelah tahap selesai.">
         @if($pekerjaanSaya->isEmpty())
             <x-ui.empty-state
@@ -23,13 +24,12 @@
                 @foreach($pekerjaanSaya as $tugas)
                     <div class="rounded-xl border border-[#E5E7EB] p-4 bg-[#F6F7FB] space-y-2">
                         <div class="flex items-center justify-between gap-2">
-                            <span class="text-sm font-bold text-[#253047]">{{ $tugas->spkTahap?->spkProduksi?->nomor_spk }}</span>
+                            <span class="text-sm font-bold text-[#253047]"><a class="detail-link" href="{{ route('produksi.spk.show', $tugas->spkTahap->spkProduksi) }}">{{ $tugas->spkTahap?->spkProduksi?->nomor_spk }}</a></span>
                             <x-ui.badge variant="blue">{{ ucfirst($tugas->status) }}</x-ui.badge>
                         </div>
                         <p class="text-sm font-medium text-[#333E5B]">{{ $tugas->spkTahap?->nama_tahap_snapshot }}</p>
                         <p class="text-xs text-[#6B7280]">
-                            Target: {{ number_format($tugas->spkTahap?->target_qty ?? 0) }} pcs •
-                            Lolos QC: {{ number_format($tugas->spkTahap?->qty_lolos_qc ?? 0) }} pcs
+                                {{ number_format($tugas->spkTahap->qty_lolos_qc, 0, ',', '.') }} dari {{ number_format($tugas->spkTahap->target_qty, 0, ',', '.') }} pcs lolos QC
                         </p>
                         @if($tugas->catatan_tugas)
                             <p class="text-xs text-[#6B7280] bg-white rounded-lg p-2.5 border border-[#E5E7EB]">
@@ -42,7 +42,7 @@
         @endif
     </x-ui.card>
 
-    <x-ui.card title="Daftar Perbaikan (Rework)" subtitle="Barang gagal QC yang membutuhkan perbaikan sebelum diajukan QC ulang.">
+    <x-ui.card id="perbaikan" title="Daftar Perbaikan (Rework)" subtitle="Barang gagal QC yang membutuhkan perbaikan sebelum diajukan QC ulang.">
         @if($reworkSaya->isEmpty())
             <x-ui.empty-state
                 icon="wrench"

@@ -1,7 +1,7 @@
 <x-layouts.app
     title="Buat Penjualan Custom"
-    pageTitle="Buat Pesanan Paperbag Custom"
-    pageDescription="Formulir bertahap untuk mencatat spesifikasi pelanggan, perhitungan tarif, desain, dan penawaran harga."
+    pageTitle="Buat pesanan Custom"
+    pageDescription="Isi spesifikasi, periksa harga, lalu buat penawaran untuk pelanggan."
     :breadcrumbs="[['label' => 'Penjualan', 'url' => route('penjualan.index')], ['label' => 'Buat Penjualan Custom']]"
 >
     <form
@@ -9,34 +9,39 @@
         action="{{ route('penjualan.custom.store') }}"
         enctype="multipart/form-data"
         x-data="customOrder(@js(old('pelanggan_id','')), @js(old('alamat_pelanggan_id','')), @js(route('penjualan.custom.estimasi')))"
-        x-on:input.debounce.250ms="estimate()" x-on:change="estimate()"
+        x-on:change="if ($event.target.name === 'opsi_ids[]') estimate()"
         x-on:submit="if(step !== 5 || !quote) $event.preventDefault()"
 
-        class="space-y-6"
+        class="space-y-6 scroll-mt-20"
     >
         @csrf
 
-        {{-- Stepper --}}
-        <div class="bg-white rounded-xl border border-[#E5E7EB] p-4">
-            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <nav aria-label="Tahapan pesanan" class="bg-white rounded-xl border border-line p-4">
+            <div class="flex items-center justify-between gap-2 text-sm md:hidden">
+                <strong x-text="steps[step - 1]"></strong>
+                <span x-text="'Tahap ' + step + ' dari ' + steps.length"></span>
+            </div>
+            <progress aria-label="Tahap saat ini" class="quantity-track mt-3 md:hidden" :max="steps.length" :value="step"></progress>
+            <div class="hidden md:grid grid-cols-5 gap-2">
                 <template x-for="(label, index) in steps" :key="index">
                     <button
                         type="button"
                         x-on:click="go(index + 1)"
+                        :aria-current="step === index + 1 ? 'step' : null"
                         :class="step === index + 1 ? 'bg-[#333E5B] text-white border-[#333E5B]' : 'bg-[#F6F7FB] text-[#6B7280] border-[#E5E7EB]'"
                         class="px-3 py-2.5 rounded-lg border text-xs font-semibold text-left flex items-center gap-2 transition-colors"
                     >
                         <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px]"
                               :class="step === index + 1 ? 'bg-[#F4C542] text-[#253047]' : 'bg-white text-[#253047]'"
                               x-text="index + 1"></span>
-                        <span class="truncate" x-text="label"></span>
+                        <span x-text="label"></span>
                     </button>
                 </template>
             </div>
-        </div>
+        </nav>
 
         {{-- Tahap 1: Pelanggan --}}
-        <x-ui.card title="Tahap 1: Informasi Pelanggan" x-show="step === 1">
+        <x-ui.card title="Pelanggan dan penyerahan" x-show="step === 1">
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <x-ui.select label="Pelanggan" name="pelanggan_id" x-model="customer" x-on:change="address = ''" :options="$pelangganList->mapWithKeys(fn($p) => [$p->id => $p->nama.' ('.$p->no_telepon.')'])->toArray()" required />
                 <x-ui.alamat :pelanggan="$pelangganList" />
@@ -49,7 +54,7 @@
         </x-ui.card>
 
         {{-- Tahap 2: Spesifikasi Produk --}}
-        <x-ui.card title="Tahap 2: Spesifikasi Produk Custom" x-show="step === 2" x-cloak>
+        <x-ui.card title="Spesifikasi paperbag" x-show="step === 2" x-cloak>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <x-ui.select label="Contoh template" name="produk_id" placeholder="Tanpa template" x-model="templateId" :options="$produkList->pluck('nama','id')->all()" />
                 @foreach($produkList as $template)
@@ -79,7 +84,7 @@
         </x-ui.card>
 
         {{-- Tahap 3: Opsi & Tarif Custom --}}
-        <x-ui.card title="Tahap 3: Pilihan Opsi Tarif & Harga Kesepakatan" subtitle="Sistem akan menghitung otomatis berdasarkan tarif resmi yang ditetapkan Pimpinan." x-show="step === 3" x-cloak>
+        <x-ui.card title="Opsi dan harga" subtitle="Sistem akan menghitung otomatis berdasarkan tarif resmi yang ditetapkan Pimpinan." x-show="step === 3" x-cloak>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                 @foreach($opsiList as $opsi)
 
@@ -110,9 +115,12 @@
         </x-ui.card>
 
         {{-- Tahap 4: Desain & Penawaran --}}
-        <x-ui.card title="Tahap 4: Unggah Desain Awal (Opsional)" x-show="step === 4" x-cloak>
+        <x-ui.card title="Desain awal (opsional)" x-show="step === 4" x-cloak>
             <div class="space-y-4">
-                <x-ui.input label="File Desain (PDF / PNG / JPG / WEBP)" name="desain_file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" />
+                <x-ui.input label="File Desain (PDF / PNG / JPG / WEBP)" name="desain_file" type="file" x-on:change="previewDesign($event.target.files[0])" accept=".pdf,.png,.jpg,.jpeg,.webp" />
+                    <template x-if="previewUrl">
+                        <img :src="previewUrl" alt="Pratinjau desain yang dipilih" class="reference-image">
+                    </template>
                 <x-ui.input label="Catatan Desain" name="catatan_desain" placeholder="Contoh: Logo di sisi depan & belakang..." />
             </div>
             <div class="mt-5 flex justify-between">
@@ -122,15 +130,18 @@
         </x-ui.card>
 
         {{-- Tahap 5: Ringkasan & Simpan --}}
-        <x-ui.card title="Tahap 5: Simpan Pesanan & Penawaran" x-show="step === 5" x-cloak>
+        <x-ui.card title="Tinjau pesanan dan penawaran" x-show="step === 5" x-cloak>
             <dl class="grid gap-3 sm:grid-cols-3 mb-5">
                 <template x-for="field in summary">
                     <div><dt class="text-xs text-slate-600" x-text="field.label"></dt><dd x-text="field.value" class="font-medium"></dd></div>
                 </template>
             </dl>
+                <template x-if="previewUrl">
+                    <img :src="previewUrl" alt="Desain yang akan disimpan" class="reference-image mb-4">
+                </template>
             <p class="font-semibold mb-4" x-text="total"></p>
             <x-ui.alert type="info" title="Alur Persetujuan & Produksi">
-                Setelah disimpan, pesanan berstatus <strong>Menunggu Persetujuan Pelanggan</strong>. SPK tidak akan dibuat otomatis sebelum pelanggan menyetujui desain & harga, transaksi disahkan, dan divalidasi Kepala Produksi.
+                    Pesanan menunggu persetujuan desain dan harga dari pelanggan. Setelah transaksi disahkan, Kepala Produksi akan memeriksa permintaan sebelum menerbitkan SPK.
             </x-ui.alert>
 
             <div class="mt-5 flex justify-between">

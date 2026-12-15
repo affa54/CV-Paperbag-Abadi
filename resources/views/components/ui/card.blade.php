@@ -9,14 +9,14 @@
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-[#E5E7EB]">
             <div>
                 @if($title)
-                    <h2 class="text-base font-semibold text-[#253047]">{{ $title }}</h2>
+                    <h2 class="text-base font-bold tracking-tight text-[#253047]">{{ $title }}</h2>
                 @endif
                 @if($subtitle)
-                    <p class="mt-0.5 text-xs text-[#6B7280]">{{ $subtitle }}</p>
+                    <p class="mt-1 text-sm text-slate-600">{{ $subtitle }}</p>
                 @endif
             </div>
             @isset($actions)
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                     {{ $actions }}
                 </div>
             @endisset

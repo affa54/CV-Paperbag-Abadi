@@ -1,7 +1,7 @@
 <x-layouts.app
     title="Laporan Gudang & Pengadaan"
-    pageTitle="Laporan Persediaan, Mutasi & Pengadaan Gudang"
-    pageDescription="Saldo persediaan aktual, riwayat mutasi stok, serta rekapitulasi PR dan PO."
+    pageTitle="Laporan gudang"
+    pageDescription="Pilih bagian yang ingin dilihat. Unduhan mencakup ketiga bagian."
     :breadcrumbs="[['label' => 'Laporan Gudang']]"
 >
     <x-slot:primaryAction>
@@ -16,28 +16,17 @@
             <x-ui.button :href="url()->current()" variant="secondary">Reset</x-ui.button>
         </form>
     </x-ui.card>
-    <div class="space-y-6">
-        <x-ui.card title="Ringkasan Persediaan Saat Ini" :padding="false">
-            <x-ui.table :headers="['Kode Item', 'Nama Item', 'Lokasi', 'Fisik', 'Layak', 'Teralokasi', 'Tersedia', 'Karantina']">
-                @forelse($persediaan as $p)
-                    @php $item = $p->itemPersediaan; $nama = $item->namaTampil(); @endphp
-                    <tr>
-                        <td class="px-4 py-3 font-medium">{{ $item?->kode_item }}</td>
-                        <td class="px-4 py-3">{{ $nama }}</td>
-                        <td class="px-4 py-3 text-xs">{{ $p->lokasiPenyimpanan?->nama }}</td>
-                        <td class="px-4 py-3">{{ number_format((float) $p->stok_fisik, 2, ',', '.') }}</td>
-                        <td class="px-4 py-3">{{ number_format((float) $p->stok_layak, 2, ',', '.') }}</td>
-                        <td class="px-4 py-3">{{ number_format((float) $p->stok_teralokasi, 2, ',', '.') }}</td>
-                        <td class="px-4 py-3 font-semibold text-[#16A34A]">{{ number_format($p->stok_tersedia, 2, ',', '.') }}</td>
-                        <td class="px-4 py-3 text-[#DC2626]">{{ number_format((float) $p->stok_karantina, 2, ',', '.') }}</td>
-                    </tr>
-                @empty
-                    <tr><td colspan="8"><x-ui.empty-state icon="database" title="Belum ada data persediaan" /></td></tr>
-                @endforelse
-            </x-ui.table>
+    <div x-data="{ tab: 'saldo' }" class="space-y-5">
+        <div class="section-tabs" role="group" aria-label="Bagian laporan gudang">
+            <button type="button" @click="tab = 'saldo'" :aria-pressed="tab === 'saldo'">Persediaan saat ini</button>
+            <button type="button" @click="tab = 'mutasi'" :aria-pressed="tab === 'mutasi'">Mutasi barang</button>
+            <button type="button" @click="tab = 'pengadaan'" :aria-pressed="tab === 'pengadaan'">Pengadaan</button>
+        </div>
+        <x-ui.card x-show="tab === 'saldo'" :padding="false">
+            <x-ui.stock-list :balances="$persediaan" />
         </x-ui.card>
 
-        <x-ui.card title="Riwayat Mutasi Barang Terbaru" :padding="false">
+        <x-ui.card x-show="tab === 'mutasi'" x-cloak title="Riwayat mutasi barang" :padding="false">
             <x-ui.table :headers="['Tanggal', 'Dokumen Sumber', 'Item', 'Jenis Mutasi', 'Kuantitas', 'Pengguna']">
                 @forelse($mutasi as $m)
                     <tr>
@@ -53,8 +42,8 @@
                 @endforelse
             </x-ui.table>
         </x-ui.card>
-    </div>
-    <x-ui.card title="Pengadaan" subtitle="{{ $prCount }} PR · {{ $poList->count() }} PO · Rp {{ number_format($poList->sum('total_nilai'),2,',','.') }}">
+
+    <x-ui.card x-show="tab === 'pengadaan'" x-cloak title="Pengadaan" subtitle="{{ $prCount }} PR · {{ $poList->count() }} PO · Rp {{ number_format($poList->sum('total_nilai'),2,',','.') }}">
         <x-ui.table :headers="['Nomor PO','Tanggal','Pemasok','Status','Total']">
             @forelse($poList as $po)
                 <tr><td class="p-3">{{ $po->nomor_po }}</td><td class="p-3">{{ $po->tanggal_po->format('d/m/Y') }}</td>
@@ -62,4 +51,5 @@
             @empty<tr><td colspan="5" class="p-3">Belum ada PO pada periode ini.</td></tr>@endforelse
         </x-ui.table>
     </x-ui.card>
+    </div>
 </x-layouts.app>

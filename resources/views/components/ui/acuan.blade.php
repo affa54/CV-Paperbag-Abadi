@@ -1,5 +1,5 @@
-@props(['spk'])
-<div class="flex items-start gap-4 bg-white border border-line rounded-lg p-4 mb-4 text-sm">
+@props(['spk','embedded' => false])
+<div @class(['flex flex-wrap items-center gap-4 bg-white rounded-xl p-4 text-sm', 'border border-line mb-4' => !$embedded])>
     @if($spk->jenis_spk === 'custom')
         @php($revision = $spk->permintaanProduksi?->revisiCustom)
         @if($design = $revision?->desainSah())
@@ -16,6 +16,6 @@
         @endif
     @elseif($spk->produk)
         <x-ui.berkas jenis="produk" :id="$spk->produk_id" :path="$spk->produk->foto_path" :label="$spk->nama_produk_snapshot" compact />
-        <div><strong>Restock · {{ $spk->nama_produk_snapshot }}</strong><p>{{ $spk->instruksi_kerja }}</p></div>
+        <div class="flex-1 min-w-40"><strong>{{ $embedded ? 'Instruksi kerja' : 'Restock · '.$spk->nama_produk_snapshot }}</strong><p>{{ $spk->instruksi_kerja ?: 'Ikuti standar setiap tahap.' }}</p></div>
     @endif
 </div>

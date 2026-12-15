@@ -13,7 +13,6 @@ use App\Models\Persediaan;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseRequisition;
 use App\Models\Rework;
-use App\Models\RusakPermanen;
 use App\Models\SpkProduksi;
 use App\Support\SpreadsheetExporter;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -54,7 +53,7 @@ class LaporanController extends Controller
             $list[] = ['Total transaksi sah', '', '', '', '', $total, $verified];
 
             return $this->export($request, 'Penjualan', [
-                'Penjualan' => [['Nomor', 'Tanggal', 'Pelanggan', 'Jenis', 'Status','Total (Rp)', 'Tervalidasi (Rp)'], $list],
+                'Penjualan' => [['Nomor', 'Tanggal', 'Pelanggan', 'Jenis', 'Status', 'Total (Rp)', 'Tervalidasi (Rp)'], $list],
             ]);
         }
         $pelangganList = Pelanggan::query()->orderBy('nama')->get();
@@ -107,10 +106,11 @@ class LaporanController extends Controller
                         $s->tanggal_target_selesai?->format('d/m/Y'), $s->status->label(),
                     ])->all(),
                 ],
-                'QC untuk SPK terpilih' => [['Indikator','Jumlah'], collect($ringkasan)->map(fn ($value,$key) => [str_replace('_',' ',$key), $value])->values()->all()],
-                'Cacat' => [['Kategori','Unit gagal'], $cacatRingkasan->map(fn ($row) => [$row->kategoriCacat->nama, (int) $row->total_cacat])->all()],
+                'QC untuk SPK terpilih' => [['Indikator', 'Jumlah'], collect($ringkasan)->map(fn ($value, $key) => [str_replace('_', ' ', $key), $value])->values()->all()],
+                'Cacat' => [['Kategori', 'Unit gagal'], $cacatRingkasan->map(fn ($row) => [$row->kategoriCacat->nama, (int) $row->total_cacat])->all()],
             ]);
         }
+
         return view('laporan.produksi', compact('spkRows', 'ringkasan', 'cacatRingkasan', 'dari', 'sampai'));
     }
 
@@ -125,7 +125,7 @@ class LaporanController extends Controller
             ->get();
 
         $mutasi = MutasiStok::query()
-            ->with(['itemPersediaan.bahanBaku', 'itemPersediaan.produk', 'pengguna'])
+            ->with(['itemPersediaan.bahanBaku', 'itemPersediaan.produk', 'itemPersediaan.detailPenjualan.penjualan', 'pengguna'])
             ->when($dari !== '', fn ($q) => $q->whereDate('created_at', '>=', $dari))
             ->when($sampai !== '', fn ($q) => $q->whereDate('created_at', '<=', $sampai))
             ->orderByDesc('id')
@@ -133,11 +133,11 @@ class LaporanController extends Controller
             ->get();
 
         $prCount = PurchaseRequisition::query()
-            ->when($dari, fn ($q) => $q->whereDate('tanggal_pr','>=',$dari))
-            ->when($sampai, fn ($q) => $q->whereDate('tanggal_pr','<=',$sampai))->count();
+            ->when($dari, fn ($q) => $q->whereDate('tanggal_pr', '>=', $dari))
+            ->when($sampai, fn ($q) => $q->whereDate('tanggal_pr', '<=', $sampai))->count();
         $poList = PurchaseOrder::with('supplier')
-            ->when($dari, fn ($q) => $q->whereDate('tanggal_po','>=',$dari))
-            ->when($sampai, fn ($q) => $q->whereDate('tanggal_po','<=',$sampai))->latest()->get();
+            ->when($dari, fn ($q) => $q->whereDate('tanggal_po', '>=', $dari))
+            ->when($sampai, fn ($q) => $q->whereDate('tanggal_po', '<=', $sampai))->latest()->get();
         if ($request->filled('export')) {
             return $this->export($request, 'Gudang', [
                 'Persediaan saat ini' => [
@@ -149,33 +149,35 @@ class LaporanController extends Controller
                     ])->all(),
                 ],
                 'Mutasi' => [
-                    ['Tanggal','Dokumen','Item','Jenis','Jumlah','Pengguna'],
+                    ['Tanggal', 'Dokumen', 'Item', 'Jenis', 'Jumlah', 'Pengguna'],
                     $mutasi->map(fn ($m) => [
                         $m->created_at->format('d/m/Y H:i'), $m->nomor_dokumen_sumber, $m->itemPersediaan->namaTampil(),
                         $m->jenis_mutasi->label(), (float) $m->kuantitas, $m->pengguna?->name,
                     ])->all(),
                 ],
                 'Pengadaan' => [
-                    ['Nomor PO','Tanggal','Pemasok','Status','Total (Rp)'],
+                    ['Nomor PO', 'Tanggal', 'Pemasok', 'Status', 'Total (Rp)'],
                     $poList->map(fn ($po) => [
-                        $po->nomor_po, $po->tanggal_po->format('d/m/Y'), $po->supplier->nama, $po->status->label(), (float)$po->total_nilai,
+                        $po->nomor_po, $po->tanggal_po->format('d/m/Y'), $po->supplier->nama, $po->status->label(), (float) $po->total_nilai,
                     ])->push(['PR '.$prCount.' · PO '.$poList->count(), '', '', '', $poList->sum('total_nilai')])->all(),
                 ],
             ]);
         }
+
         return view('laporan.gudang', compact('persediaan', 'mutasi', 'prCount', 'poList', 'dari', 'sampai'));
     }
+
     private function period(Request $request): array
     {
         $request->validate([
-            'dari' => ['nullable','date_format:Y-m-d'],
-            'sampai' => ['nullable','date_format:Y-m-d', ...($request->filled('dari') ? ['after_or_equal:dari'] : [])],
+            'dari' => ['nullable', 'date_format:Y-m-d'],
+            'sampai' => ['nullable', 'date_format:Y-m-d', ...($request->filled('dari') ? ['after_or_equal:dari'] : [])],
             'jenis' => 'nullable|in:custom,ready_stock',
             'pelanggan_id' => 'nullable|integer|exists:pelanggan,id',
             'export' => 'nullable|in:pdf,excel',
         ]);
 
-        return [(string)$request->string('dari'), (string)$request->string('sampai')];
+        return [(string) $request->string('dari'), (string) $request->string('sampai')];
     }
 
     private function export(Request $request, string $name, array $sections): Response|StreamedResponse
@@ -187,6 +189,6 @@ class LaporanController extends Controller
 
         return Pdf::loadView('pdf.laporan', [
             'judul' => 'CV Paperbag Abadi · Laporan '.$name, 'period' => $period, 'sections' => $sections,
-        ])->setPaper('a4','landscape')->download('Laporan-'.$name.'.pdf');
+        ])->setPaper('a4', 'landscape')->download('Laporan-'.$name.'.pdf');
     }
 }

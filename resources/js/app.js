@@ -27,7 +27,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 Alpine.data('customOrder', (customer, address, url) => ({
     customer, address, templateId: '', step: 1, quote: null, summary: [], error: '', sequence: 0,
-    steps: ['Pelanggan', 'Spesifikasi', 'Perhitungan Harga', 'Desain & Penawaran', 'Konfirmasi'],
+    steps: ['Pelanggan', 'Spesifikasi', 'Harga', 'Desain', 'Konfirmasi'],
+    previewUrl: null,
+    previewDesign(file) {
+        if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+        this.previewUrl = ['image/jpeg', 'image/png', 'image/webp'].includes(file?.type) ? URL.createObjectURL(file) : null;
+    },
+    destroy() {
+        if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+    },
     go(step) {
         for (let i = 1; i < step; i++) {
             const section = this.$root.querySelector('[x-show="step === ' + i + '"]');
@@ -39,6 +47,7 @@ Alpine.data('customOrder', (customer, address, url) => ({
             }
         }
         this.step = step;
+        this.$nextTick(() => this.$root.scrollIntoView({ block: 'start' }));
         if (step >= 3) this.estimate();
         if (step === 5) {
             this.summary = Array.from(this.$root.elements)
@@ -52,8 +61,10 @@ Alpine.data('customOrder', (customer, address, url) => ({
     async estimate() {
         if (this.step < 3) return;
         const current = ++this.sequence;
-        const data = new FormData(this.$root);
-        data.delete('desain_file');
+        const data = new FormData();
+        for (const [name, value] of new FormData(this.$root)) {
+            if (['_token', 'jumlah_pcs', 'produk_id', 'bahan_baku_id', 'opsi_ids[]'].includes(name)) data.append(name, value);
+        }
         this.quote = null;
         this.error = 'Menghitung tarif…';
         try {
@@ -63,7 +74,7 @@ Alpine.data('customOrder', (customer, address, url) => ({
             if (result.ok) this.quote = body;
             else this.error = body.message;
         } catch {
-            this.error = 'Periksa koneksi lalu ulangi perhitungan.';
+            if (current === this.sequence) this.error = 'Periksa koneksi lalu ulangi perhitungan.';
         }
     },
     rupiah(value) { return 'Rp ' + Number(value).toLocaleString('id-ID'); },

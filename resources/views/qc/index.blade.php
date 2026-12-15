@@ -1,6 +1,6 @@
 <x-layouts.app
     title="Antrean Pemeriksaan QC"
-    pageTitle="Antrean Pemeriksaan Quality Control"
+    pageTitle="Antrean pemeriksaan mutu"
     pageDescription="Pengajuan yang belum selesai tampil lebih dahulu. Pilih nomor untuk memeriksa hasil dan riwayat."
     :breadcrumbs="[['label' => 'Antrean QC']]"
 >
@@ -13,21 +13,25 @@
             <x-ui.button type="submit">Terapkan</x-ui.button>
             <x-ui.button variant="secondary" :href="route('qc.index')">Reset</x-ui.button>
         </form>
-        <x-ui.table :headers="['Pengajuan dan SPK', 'Tahap', 'Operator dan waktu', 'Diajukan', 'Diperiksa', 'Sisa', 'Status']">
+        <x-ui.table :headers="['Tahap dan pengajuan', 'Operator dan waktu', 'Progres pemeriksaan', 'Status']">
             @forelse($antrean as $item)
                 @php($checked = $item->pemeriksaanQc->sum('qty_diperiksa'))
                 <tr>
-                    <td class="p-3"><a href="{{ route('qc.show',$item) }}" class="font-semibold text-blue-800 underline">{{ $item->nomor_pengajuan_qc }}</a><br>{{ $item->spkProduksi->nomor_spk }}</td>
-                    <td class="p-3">{{ $item->spkTahap->nama_tahap_snapshot }}<br>QC {{ $item->jenis_pengajuan }}</td>
+                    <td class="p-3"><a class="detail-link" href="{{ route('qc.show',$item) }}">{{ $item->spkTahap->nama_tahap_snapshot }} · QC {{ $item->jenis_pengajuan }}</a>
+                        <p class="mt-1 text-xs">{{ $item->nomor_pengajuan_qc }} · {{ $item->spkProduksi->nomor_spk }}</p>
+                    </td>
                     <td class="p-3">{{ $item->pengaju->name }} · {{ $item->waktu_pengajuan->format('d/m/Y H:i') }}
                         @if(!$checked)<br>Menunggu {{ $item->waktu_pengajuan->diffForHumans(null, true) }}@endif
                     </td>
-                    <td class="p-3">{{ $item->qty_diajukan }}</td><td class="p-3">{{ $checked }}</td>
-                    <td class="p-3 font-semibold">{{ $item->qty_diajukan - $checked }} pcs</td>
+                    <td class="p-3">
+                        <strong>Sisa {{ $item->qty_diajukan - $checked }} pcs</strong>
+                        <p class="text-xs my-1">{{ $checked }} dari {{ $item->qty_diajukan }} pcs diperiksa</p>
+                        <progress class="quantity-track" aria-label="Jumlah diperiksa" max="{{ $item->qty_diajukan }}" value="{{ $checked }}"></progress>
+                    </td>
                     <td class="p-3">{{ $item->status->label() }}</td>
                 </tr>
             @empty
-                <tr><td colspan="7" class="p-4">Tidak ada pengajuan yang sesuai filter.</td></tr>
+                <tr><td colspan="4" class="p-4">Tidak ada pengajuan yang sesuai filter.</td></tr>
             @endforelse
         </x-ui.table>
     </x-ui.card>

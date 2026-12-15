@@ -1,31 +1,48 @@
 <x-layouts.guest title="Masuk Pegawai">
-    <div class="w-full max-w-md mx-auto space-y-6">
-        {{-- Identitas Perusahaan --}}
-        <div class="text-center space-y-2">
-            <div class="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-[#333E5B] text-[#F4C542]">
-                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
-                    <path d="M3 6h18" />
-                    <path d="M16 10a4 4 0 0 1-8 0" />
-                </svg>
+    <main class="mx-auto grid w-full max-w-5xl bg-white rounded-2xl border border-line overflow-hidden lg:grid-cols-[.94fr_1.06fr]">
+        <div class="bg-brand text-white flex flex-col justify-between px-6 py-5 lg:p-10">
+            <div class="flex items-center gap-3">
+                <span class="bg-accent text-ink flex size-10 rounded-xl items-center justify-center">
+                    <i data-lucide="shopping-bag" class="size-6"></i>
+                </span>
+                <div>
+                    <h1 class="font-bold text-lg tracking-tight">CV Paperbag Abadi</h1>
+                    <p class="text-xs text-white/80">Sistem Informasi Manajemen Terintegrasi (ISCP)</p>
+                </div>
             </div>
-            <h1 class="text-xl font-bold text-[#253047]">CV Paperbag Abadi</h1>
-            <p class="text-sm text-[#6B7280]">
-                Sistem Informasi Manajemen Terintegrasi (ISCP)
-            </p>
+            <svg class="hidden lg:block w-full my-10" viewBox="0 0 380 278" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <g stroke="#8995ad" stroke-dasharray="3 6">
+                    <path d="M22 88H358M22 230H358M63 48V258M310 48V258"/>
+                </g>
+                <path fill="#26314b" d="m29 220 170 45 147-42-168-44Z"/>
+                <path d="M80 91V58c0-51 67-43 67 4v32" stroke="#c4cee1" stroke-width="5"/>
+                <path d="m63 79 52-11 110 17-58 15Z" fill="#9eabc2"/>
+                <path d="m63 79 104 21 1 151-114-29Z" fill="#f6f7fb"/>
+                <path d="m167 100 58-15 3 149-60 17Z" fill="#bdc9e0"/>
+                <path d="m196 95 1 122-29 34m29-34 31 17" stroke="#8d9bb7"/>
+                <path d="M87 106V74c0-55 54-41 54 10v33" stroke="#f6f7fb" stroke-width="6"/>
+                <path d="M87 106V74c0-55 54-41 54 10v33" stroke="#333e5b" stroke-width="2"/>
+                <path d="m54 209 114 28v14l-114-29Z" fill="#f4c542"/>
+                <path d="M218 151v-28c0-41 55-47 55-9v26" stroke="#d1972c" stroke-width="5"/>
+                <path d="m174 135 97-18 39 10-94 25Z" fill="#bf862a"/>
+                <path d="m174 135 42 13 1 108-47-15Z" fill="#d99b2c"/>
+                <path d="m194 142-1 93-23 6m23-6 24 21" stroke="#b37819"/>
+                <path d="m216 148 94-21 6 107-99 22Z" fill="#f4c542"/>
+                <path d="M238 161v-27c0-41 49-46 49-10v25" stroke="#f4c542" stroke-width="6"/>
+                <path d="M238 161v-27c0-41 49-46 49-10v25" stroke="#333e5b" stroke-width="2"/>
+            </svg>
+            <p class="hidden lg:block text-white/80 text-sm leading-relaxed">Penjualan, produksi, pemeriksaan mutu, dan gudang<br>CV Paperbag Abadi</p>
         </div>
+        <div class="p-6 sm:p-9 lg:p-11 self-center space-y-5">
 
         @if(session('status'))
             <x-ui.alert type="success">{{ session('status') }}</x-ui.alert>
         @endif
 
-        <x-ui.card>
-            <div class="mb-5">
-                <h2 class="text-base font-semibold text-[#253047]">Masuk ke Akun Pegawai</h2>
-                <p class="mt-1 text-xs text-[#6B7280]">
-                    Gunakan email dan kata sandi pegawai yang terdaftar. Halaman kerja akan menyesuaikan jabatan Anda secara otomatis.
-                </p>
-            </div>
+        <div>
+            <h2 class="text-2xl font-bold tracking-tight">Masuk ke Akun Pegawai</h2>
+            <p class="mt-2 text-sm text-slate-600">Gunakan email dan kata sandi yang terdaftar.</p>
+        </div>
 
             <form method="POST" action="{{ route('login.store') }}" class="space-y-4" x-data="{ showPassword: false }">
                 @csrf
@@ -45,7 +62,7 @@
                     </label>
                     <div class="relative">
                         <input
-                            id="password"
+                            id="password" autocomplete="current-password"
                             name="password"
                             :type="showPassword ? 'text' : 'password'"
                             required
@@ -56,7 +73,7 @@
                             type="button"
                             x-on:click="showPassword = !showPassword"
                             class="absolute right-3 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#253047]"
-                            aria-label="Tampilkan kata sandi"
+                            :aria-label="showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'"
                         >
                             <i data-lucide="eye" class="w-4 h-4" x-show="!showPassword"></i>
                             <i data-lucide="eye-off" class="w-4 h-4" x-show="showPassword" x-cloak></i>
@@ -76,28 +93,27 @@
                     Masuk ke Sistem
                 </x-ui.button>
             </form>
-        </x-ui.card>
+
 
         {{-- Daftar Akun Demo dari Database Seeder (Hanya tampil pada environment local) --}}
         @if($demoAccounts->isNotEmpty())
-            <x-ui.card title="Akun Demo Pengujian" subtitle="Klik salah satu jabatan untuk mengisi kolom email & kata sandi (password123).">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <details class="border-t border-line pt-4">
+                <summary class="text-sm font-semibold text-brand">Pilih akun demo lokal</summary>
+                <p class="text-xs text-slate-600 mt-2">Pilih peran untuk mengisi formulir, lalu tekan Masuk ke Sistem.</p>
+                <div class="grid grid-cols-2 mt-3 gap-2">
                     @foreach($demoAccounts as $account)
                         <button
                             type="button"
-                            data-account="{{ $account->email }}" onclick="document.getElementById('email').value = this.dataset.account; document.getElementById('password').value = 'password123';"
+                            data-account="{{ $account->email }}" onclick="document.getElementById('email').value = this.dataset.account; document.getElementById('password').value = 'password123'; document.querySelector('details').open = false; document.querySelector('button[type=submit]').focus();"
                             class="text-left p-2.5 rounded-lg border border-[#E5E7EB] hover:border-[#333E5B] hover:bg-[#F6F7FB] transition-colors"
                         >
                             <p class="text-xs font-semibold text-[#333E5B]">{{ $account->role?->nama }}</p>
-                            <p class="text-[11px] text-[#6B7280] truncate">{{ $account->name }} ({{ $account->email }})</p>
+                            <p class="text-[11px] text-[#6B7280] truncate">{{ $account->name }}</p>
                         </button>
                     @endforeach
                 </div>
-            </x-ui.card>
+            </details>
         @endif
-
-        <p class="text-center text-xs text-[#6B7280]">
-            Sistem internal CV Paperbag Abadi. Tidak tersedia pendaftaran akun mandiri.
-        </p>
-    </div>
+        </div>
+    </main>
 </x-layouts.guest>

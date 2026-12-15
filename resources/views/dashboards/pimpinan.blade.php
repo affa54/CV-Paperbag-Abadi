@@ -1,127 +1,83 @@
 <x-layouts.app
     title="Ringkasan Kinerja Perusahaan"
-    pageTitle="Ringkasan Kinerja Perusahaan"
-    pageDescription="Pemantauan strategis Penjualan, Produksi, Quality Control, dan Gudang dalam mode baca."
+    pageTitle="Ringkasan perusahaan"
+    pageDescription="Pantau pekerjaan yang tertunda dan hasil penjualan bulan ini."
     :breadcrumbs="[['label' => 'Ringkasan Kinerja']]"
 >
     <x-slot:primaryAction>
         <x-ui.button :href="route('penjualan.harga.index')">Keputusan harga</x-ui.button>
     </x-slot:primaryAction>
-    <div class="text-sm text-slate-700">
-        <a class="underline" href="{{ route('laporan.penjualan', ['dari'=>today()->startOfMonth()->toDateString(),'sampai'=>today()->toDateString()]) }}">Transaksi sah bulan ini</a>
-        · Pembayaran terverifikasi Rp {{ number_format($pembayaranSah,2,',','.') }} · {{ $penjualanBelumTerpenuhi }} pesanan terbuka semua periode
-    </div>
-
-    {{-- KPI Strategis --}}
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <x-ui.stat-card
-            label="Penjualan Bulan Berjalan"
-            value="Rp {{ number_format($totalPenjualanBulanIni, 0, ',', '.') }}"
-                hint="Berdasarkan tanggal transaksi yang disahkan"
-            icon="banknote"
-            tone="info"
-        />
-        <x-ui.stat-card
-            label="SPK Produksi Aktif"
-            value="{{ number_format($spkAktif) }}"
-            hint="{{ $spkLewatTenggat }} SPK melewati tenggat"
-            icon="factory"
-            :tone="$spkLewatTenggat > 0 ? 'warning' : 'default'"
-        />
-        <x-ui.stat-card
-                label="Gagal QC bulan ini"
-            value="{{ number_format($tingkatGagalQc, 1, ',', '.') }}%"
-            hint="{{ number_format($rusakPermanenTotal) }} pcs rusak permanen disetujui"
-            icon="shield-alert"
-            :tone="$tingkatGagalQc > 5 ? 'danger' : 'success'"
-        />
-        <x-ui.stat-card
-            label="PR & PO Terbuka"
-            value="{{ number_format($prTerbuka + $poTerbuka) }}"
-            hint="{{ $prTerbuka }} PR • {{ $poTerbuka }} PO berjalan"
-            icon="shopping-cart"
-        />
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {{-- Grafik Perbandingan Ready Stock vs Custom --}}
-        <x-ui.card title="Perbandingan Jenis Penjualan" subtitle="Bulan ini · Ready Stock {{ $komposisiPenjualan['ready_stock'] }} · Custom {{ $komposisiPenjualan['custom'] }}">
-            <div class="h-60 flex items-center justify-center">
+    <div class="grid gap-5 xl:grid-cols-[1.08fr_1fr] items-start">
+        <div class="space-y-5">
+            <x-ui.work-queue title="Perlu perhatian" :items="[
+                [$kendalaOperasional['harga'], 'Usulan harga menunggu keputusan Anda', route('penjualan.harga.index')],
+                [$kendalaOperasional['spk_lewat_tenggat'], 'Surat perintah kerja melewati tenggat', route('produksi.spk.index')],
+                [$kendalaOperasional['bahan_menipis'], 'Bahan perlu diisi kembali', '#bahan-menipis'],
+                [$kendalaOperasional['rusak_permanen_menunggu'], 'Usulan kerusakan menunggu keputusan Produksi', route('qc.rusak-permanen.index')],
+                [$kendalaOperasional['pembatalan_menunggu'], 'Pembatalan menunggu konfirmasi Gudang', route('penjualan.index', ['status' => 'menunggu_pembatalan'])],
+            ]" />
+            @if($bahanMenipis->total())
+                <x-ui.stock-alerts :materials="$bahanMenipis" />
+            @endif
+        </div>
+        <x-ui.card class="self-stretch">
+            <div class="flex items-center justify-between gap-3 text-sm">
+                <h2 class="text-base font-bold tracking-tight">Penjualan sah</h2>
+                <span class="text-slate-600">{{ today()->locale('id')->translatedFormat('F Y') }}</span>
+            </div>
+            <div class="flex flex-wrap gap-5 items-center my-5">
+                <div class="flex-1">
+                    <p class="text-[1.75rem] font-bold tracking-tight">Rp {{ number_format($totalPenjualanBulanIni, 0, ',', '.') }}</p>
+                    <p class="mt-1 text-sm text-slate-600">Pembayaran terverifikasi</p>
+                    <p class="text-base font-semibold text-emerald-800">Rp {{ number_format($pembayaranSah, 0, ',', '.') }}</p>
+                </div>
                 @if(array_sum($komposisiPenjualan))
-                <canvas id="chartKomposisiPenjualan"></canvas>
-                @else<p class="text-sm text-slate-600">Belum ada transaksi sah bulan ini.</p>@endif
+                    <div class="size-28 relative">
+                        <canvas id="chartKomposisiPenjualan" aria-hidden="true"></canvas>
+                    </div>
+                @endif
             </div>
-        </x-ui.card>
-
-        {{-- Ringkasan Kendala Operasional Antardivisi --}}
-        <x-ui.card title="Kendala Operasional Antardivisi" subtitle="Kondisi yang memerlukan perhatian manajemen atau tindak lanjut divisi." class="lg:col-span-2">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div class="p-4 rounded-xl border border-[#E5E7EB] bg-[#F6F7FB] flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-[#6B7280]">SPK Melewati Tenggat</p>
-                        <p class="mt-1 text-xl font-bold text-[#253047]">{{ $kendalaOperasional['spk_lewat_tenggat'] }}</p>
-                    </div>
-                    <x-ui.badge :variant="$kendalaOperasional['spk_lewat_tenggat'] > 0 ? 'red' : 'green'">
-                        {{ $kendalaOperasional['spk_lewat_tenggat'] > 0 ? 'Perlu Perhatian' : 'Terkendali' }}
-                    </x-ui.badge>
-                </div>
-
-                <div class="p-4 rounded-xl border border-[#E5E7EB] bg-[#F6F7FB] flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-[#6B7280]">Bahan Baku Di Bawah Minimum</p>
-                        <p class="mt-1 text-xl font-bold text-[#253047]">{{ $kendalaOperasional['bahan_menipis'] }}</p>
-                    </div>
-                    <x-ui.badge :variant="$kendalaOperasional['bahan_menipis'] > 0 ? 'yellow' : 'green'">
-                        {{ $kendalaOperasional['bahan_menipis'] > 0 ? 'Stok Menipis' : 'Aman' }}
-                    </x-ui.badge>
-                </div>
-
-                <div class="p-4 rounded-xl border border-[#E5E7EB] bg-[#F6F7FB] flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-[#6B7280]">Produk Rusak Menunggu Keputusan</p>
-                        <p class="mt-1 text-xl font-bold text-[#253047]">{{ $kendalaOperasional['rusak_permanen_menunggu'] }}</p>
-                    </div>
-                    <x-ui.badge :variant="$kendalaOperasional['rusak_permanen_menunggu'] > 0 ? 'yellow' : 'green'">
-                        {{ $kendalaOperasional['rusak_permanen_menunggu'] > 0 ? 'Menunggu' : 'Selesai' }}
-                    </x-ui.badge>
-                </div>
-
-                <div class="p-4 rounded-xl border border-[#E5E7EB] bg-[#F6F7FB] flex items-center justify-between">
-                    <div>
-                        <p class="text-xs text-[#6B7280]">Pembatalan Menunggu Gudang</p>
-                        <p class="mt-1 text-xl font-bold text-[#253047]">{{ $kendalaOperasional['pembatalan_menunggu'] }}</p>
-                    </div>
-                    <x-ui.badge :variant="$kendalaOperasional['pembatalan_menunggu'] > 0 ? 'yellow' : 'green'">
-                        {{ $kendalaOperasional['pembatalan_menunggu'] > 0 ? 'Menunggu' : 'Tidak Ada' }}
-                    </x-ui.badge>
-                </div>
+            <div class="flex flex-wrap gap-x-6 gap-y-2 mb-4 text-sm">
+                @foreach(['ready_stock'=>'Ready Stock', 'custom'=>'Custom'] as $type => $label)
+                    <span class="flex items-center gap-2"><span @class(['size-2.5 rounded-sm', 'bg-brand' => $loop->first, 'bg-accent' => $loop->last])></span>
+                        {{ $label }} · {{ $komposisiPenjualan[$type] }} pesanan
+                    </span>
+                @endforeach
             </div>
+            <a class="detail-link text-sm inline-block mt-3" href="{{ route('laporan.penjualan', ['dari'=>today()->startOfMonth()->toDateString(),'sampai'=>today()->toDateString()]) }}">Buka laporan penjualan</a>
         </x-ui.card>
     </div>
 
-    {{-- Bahan Baku di Bawah Batas Minimum --}}
-    <x-ui.card title="Bahan Baku di Bawah Batas Minimum" subtitle="Daftar bahan baku yang tersedia kurang dari batas minimum gudang." :padding="false">
-        @if($bahanMenipis->isEmpty())
-            <x-ui.empty-state
-                icon="check-circle-2"
-                title="Tidak ada bahan baku di bawah batas minimum"
-                description="Seluruh bahan baku yang aktif berada dalam kondisi aman atau belum memiliki transaksi stok."
-            />
-        @else
-            <x-ui.table :headers="['Kode Bahan', 'Nama Bahan', 'Stok Tersedia', 'Batas Minimum', 'Status']">
-                @foreach($bahanMenipis as $bahan)
-                    <tr>
-                        <td class="px-4 py-3 font-medium text-[#253047]">{{ $bahan->kode_bahan }}</td>
-                        <td class="px-4 py-3">{{ $bahan->nama }}</td>
-                        <td class="px-4 py-3">{{ number_format((float) $bahan->stok_tersedia, 2, ',', '.') }}</td>
-                        <td class="px-4 py-3">{{ number_format((float) $bahan->stok_minimum, 2, ',', '.') }}</td>
-                        <td class="px-4 py-3">
-                            <x-ui.badge variant="red">Perlu Pengadaan</x-ui.badge>
-                        </td>
-                    </tr>
-                @endforeach
-            </x-ui.table>
-        @endif
+
+
+    <x-ui.card title="Pekerjaan yang masih berjalan" :padding="false">
+        <div class="grid sm:grid-cols-2 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-line">
+            <a class="work-link" href="{{ route('penjualan.index') }}">
+                <span><strong>{{ $penjualanBelumTerpenuhi }} pesanan terbuka</strong><small>Semua periode, di luar draf</small></span>
+                <i data-lucide="chevron-right" class="size-4"></i>
+            </a>
+            <a class="work-link" href="{{ route('produksi.spk.index') }}">
+                <span><strong>{{ $spkAktif }} SPK aktif</strong><small>Belum diserahkan ke gudang</small></span>
+                <i data-lucide="chevron-right" class="size-4"></i>
+            </a>
+            <a class="work-link" href="{{ route('gudang.po.index') }}">
+                <span><strong>{{ $poTerbuka }} pesanan pemasok terbuka</strong><small>Termasuk klaim yang belum selesai</small></span>
+                <i data-lucide="chevron-right" class="size-4"></i>
+            </a>
+        </div>
+        <details class="border-t border-line px-5 py-4 text-sm">
+            <summary class="font-semibold text-brand">Rincian mutu dan pengadaan</summary>
+            <p class="mt-4 mb-2">
+                @if($qcAgg->total_diperiksa)
+                    Bulan ini {{ $qcAgg->total_gagal }} dari {{ $qcAgg->total_diperiksa }} pemeriksaan unit gagal ({{ number_format($tingkatGagalQc, 1, ',', '.') }}%). Hitungan mencakup pemeriksaan ulang.
+                @else
+                    Belum ada pemeriksaan bulan ini.
+                @endif
+                {{ $rusakPermanenTotal }} pcs ditetapkan rusak permanen bulan ini.
+                <a class="detail-link" href="{{ route('laporan.produksi') }}">Laporan produksi dan QC</a>
+            </p>
+            <a class="detail-link" href="{{ route('gudang.pr.index') }}">{{ $prTerbuka }} permintaan pembelian menunggu persetujuan</a>
+        </details>
     </x-ui.card>
 
     @push('scripts')
@@ -146,8 +102,10 @@
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
+                        cutout: '72%',
+                        animation: false,
                         plugins: {
-                            legend: { position: 'bottom' },
+                            legend: { display: false },
                             tooltip: {
                                 enabled: !(readyCount === 0 && customCount === 0)
                             }

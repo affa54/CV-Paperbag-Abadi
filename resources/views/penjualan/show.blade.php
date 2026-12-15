@@ -1,7 +1,7 @@
 <x-layouts.app
     title="Detail Penjualan {{ $penjualan->nomor_penjualan }}"
-    pageTitle="{{ $penjualan->nomor_penjualan }} — {{ $penjualan->pelanggan?->nama }}"
-    pageDescription="{{ $penjualan->jenis_penjualan === 'custom' ? 'Pesanan Custom' : 'Pesanan Ready Stock' }} • Tanggal {{ $penjualan->tanggal_transaksi?->format('d/m/Y') }} • Total Rp {{ number_format((float) $penjualan->total_harga, 0, ',', '.') }}"
+    pageTitle="{{ $penjualan->pelanggan?->nama }}"
+    pageDescription="{{ $penjualan->nomor_penjualan }} · {{ $penjualan->jenis_penjualan === 'custom' ? 'Pesanan Custom' : 'Pesanan Ready Stock' }} • Tanggal {{ $penjualan->tanggal_transaksi?->format('d/m/Y') }} • Total Rp {{ number_format((float) $penjualan->total_harga, 0, ',', '.') }}"
     :breadcrumbs="[['label' => 'Penjualan', 'url' => route('penjualan.index')], ['label' => $penjualan->nomor_penjualan]]"
 >
     <x-slot:primaryAction>
@@ -37,7 +37,7 @@
                 1 => ['Langkah 1 dari 6: Unggah File Desain Custom', 'Pilih file desain dari pelanggan (PDF/gambar), lalu klik Unggah Desain.'],
                 2 => ['Langkah 2 dari 6: Catat Persetujuan Pelanggan', 'Pastikan pelanggan sudah menyetujui desain & harga, lalu catat persetujuannya di bawah ini.'],
                 3 => ['Langkah 3 dari 6: Sahkan Penjualan', 'Persetujuan pelanggan sudah tercatat. Klik Sahkan Penjualan untuk mengirim kebutuhan ke Kepala Produksi.'],
-                4 => ['Langkah 4 dari 6: Sedang Diproses Produksi & Gudang', 'Pesanan sedang dikerjakan divisi terkait. Anda dapat memantau perkembangannya pada tab Pengiriman & Riwayat.'],
+                4 => ['Langkah 4 dari 6: Sedang Diproses Produksi & Gudang', 'Pesanan sedang dikerjakan divisi terkait. Anda dapat memantau perkembangannya pada tab Pemenuhan dan riwayat.'],
                 5 => ['Langkah 5 dari 6: Catat Penerimaan Pelanggan', 'Barang sudah keluar dari Gudang. Konfirmasi setelah pelanggan menerima barang.'],
                 default => ['Pesanan Selesai', 'Seluruh tahapan pesanan Custom ini telah selesai.'],
             };
@@ -78,7 +78,7 @@
     @can('update', $penjualan)
         @if(!$dikembalikan && !in_array($penjualan->status,[\App\Enums\StatusPenjualan::DIBATALKAN,\App\Enums\StatusPenjualan::MENUNGGU_PEMBATALAN,\App\Enums\StatusPenjualan::SELESAI]))
             @if($penjualan->jenis_penjualan === 'custom' && $currentStep === 1 && $revisiAktif)
-                <x-ui.card title="Langkah 1: Unggah File Desain Custom">
+                <x-ui.card>
                     <form method="POST" action="{{ route('penjualan.custom.desain.store', $revisiAktif) }}" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                         @csrf
                         <x-ui.input label="Pilih File Desain (PDF / PNG / JPG / WEBP)" name="desain_file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" required />
@@ -87,7 +87,7 @@
                     </form>
                 </x-ui.card>
             @elseif($penjualan->jenis_penjualan === 'custom' && $currentStep === 2 && $revisiAktif)
-                <x-ui.card title="Langkah 2: Catat Persetujuan Pelanggan">
+                <x-ui.card>
                     <form method="POST" action="{{ route('penjualan.persetujuan.store', $penjualan) }}" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
                         @csrf
                     <div class="md:col-span-4">
@@ -103,7 +103,7 @@
                     </form>
                 </x-ui.card>
             @elseif(($penjualan->jenis_penjualan === 'custom' && $currentStep === 3) || ($penjualan->jenis_penjualan === 'ready_stock' && $currentStep === 1))
-                <x-ui.card title="Sahkan Transaksi Penjualan">
+                <x-ui.card>
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                         <p class="text-sm text-[#6B7280]">
                             {{ $penjualan->jenis_penjualan === 'custom'
@@ -149,24 +149,11 @@
         @endif
     @endcan
 
-    {{-- Tab Informasi Detail (Menghindari layar penuh informasi sekaligus) --}}
-    <div x-data="{ tab: 'ringkasan' }" class="space-y-4">
-        <div class="flex flex-wrap gap-2 border-b border-[#E5E7EB] pb-2">
-            <button type="button" x-on:click="tab = 'ringkasan'"
-                :class="tab === 'ringkasan' ? 'bg-[#333E5B] text-white' : 'bg-white text-[#6B7280] hover:text-[#253047] border border-[#E5E7EB]'"
-                class="px-4 py-2 rounded-lg text-sm font-medium transition-colors">
-                Ringkasan Pesanan & Desain
-            </button>
-            <button type="button" x-on:click="tab = 'pembayaran'"
-                :class="tab === 'pembayaran' ? 'bg-[#333E5B] text-white' : 'bg-white text-[#6B7280] hover:text-[#253047] border border-[#E5E7EB]'"
-                class="px-4 py-2 rounded-lg text-sm font-medium transition-colors">
-                Pembayaran (Sisa: Rp {{ number_format($sisaPembayaran, 0, ',', '.') }})
-            </button>
-            <button type="button" x-on:click="tab = 'riwayat'"
-                :class="tab === 'riwayat' ? 'bg-[#333E5B] text-white' : 'bg-white text-[#6B7280] hover:text-[#253047] border border-[#E5E7EB]'"
-                class="px-4 py-2 rounded-lg text-sm font-medium transition-colors">
-                Status Gudang, Produksi & Riwayat
-            </button>
+    <div x-data="{ tab: '{{ $errors->hasAny(['nominal','tanggal_bayar','metode_pembayaran']) ? 'pembayaran' : 'ringkasan' }}' }" class="space-y-5">
+        <div class="section-tabs" role="group" aria-label="Detail transaksi">
+            <button type="button" @click="tab = 'ringkasan'" :aria-pressed="tab === 'ringkasan'">Pesanan dan produk</button>
+            <button type="button" @click="tab = 'pembayaran'" :aria-pressed="tab === 'pembayaran'">Pembayaran</button>
+            <button type="button" @click="tab = 'riwayat'" :aria-pressed="tab === 'riwayat'">Pemenuhan dan riwayat</button>
         </div>
 
         {{-- Tab 1: Ringkasan Pesanan & Desain --}}
@@ -284,12 +271,21 @@
 
         {{-- Tab 2: Pembayaran --}}
         <div x-show="tab === 'pembayaran'" x-cloak class="space-y-6">
-            <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <x-ui.stat-card label="Total Transaksi" value="Rp {{ number_format((float) $penjualan->total_harga, 0, ',', '.') }}" icon="receipt" />
-                <x-ui.stat-card label="Tercatat" value="Rp {{ number_format($pembayaranTercatat, 0, ',', '.') }}" icon="wallet" tone="info" />
-                <x-ui.stat-card label="Tervalidasi" value="Rp {{ number_format($pembayaranTervalidasi, 0, ',', '.') }}" icon="badge-check" tone="success" />
-                <x-ui.stat-card label="Sisa Tagihan" value="Rp {{ number_format($sisaPembayaran, 0, ',', '.') }}" icon="clock" :tone="$sisaPembayaran > 0 ? 'warning' : 'success'" />
-            </div>
+            <x-ui.card>
+                <div class="grid sm:grid-cols-2 gap-5 text-sm items-center">
+                    <div>
+                        <p class="text-slate-600">Sisa tagihan setelah verifikasi</p>
+                        <strong class="block text-2xl mt-1">Rp {{ number_format($sisaPembayaran, 2, ',', '.') }}</strong>
+                    </div>
+                    <div>
+                        <p class="mb-2">Terverifikasi Rp {{ number_format($pembayaranTervalidasi, 2, ',', '.') }} dari Rp {{ number_format($penjualan->total_harga, 2, ',', '.') }}</p>
+                        <progress class="quantity-track" aria-label="Pembayaran terverifikasi" max="{{ max(1,$penjualan->total_harga) }}" value="{{ $pembayaranTervalidasi }}"></progress>
+                        @if($pembayaranTercatat > $pembayaranTervalidasi)
+                            <p class="text-amber-900 mt-2">Rp {{ number_format($pembayaranTercatat - $pembayaranTervalidasi, 2, ',', '.') }} masih menunggu verifikasi.</p>
+                        @endif
+                    </div>
+                </div>
+            </x-ui.card>
 
             <x-ui.card title="Riwayat Pembayaran" :padding="false">
                 <x-ui.table :headers="['No. Bayar', 'Tanggal', 'Jenis & Metode', 'Nominal', 'Status', 'Validasi']">

@@ -12,7 +12,6 @@ use App\Models\Pelanggan;
 use App\Models\PembatalanPenjualan;
 use App\Models\Pembayaran;
 use App\Models\PemeriksaanQc;
-use App\Models\PenerimaanSupplier;
 use App\Models\PengajuanQc;
 use App\Models\PengembalianBahan;
 use App\Models\Pengiriman;
@@ -29,8 +28,11 @@ use App\Models\RusakPermanen;
 use App\Models\SerahTerimaProduksi;
 use App\Models\SpkProduksi;
 use App\Models\StockOpname;
+use App\Models\UsulanHarga;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class RoleDashboardController extends Controller
@@ -40,14 +42,14 @@ class RoleDashboardController extends Controller
         $bulanIni = now()->startOfMonth();
 
         $monthly = Penjualan::query()->whereNotNull('disahkan_at')
-            ->whereNotIn('status',[StatusPenjualan::DIBATALKAN,StatusPenjualan::MENUNGGU_PEMBATALAN])
-            ->whereBetween('tanggal_transaksi', [$bulanIni->toDateString(),today()->toDateString()]);
+            ->whereNotIn('status', [StatusPenjualan::DIBATALKAN, StatusPenjualan::MENUNGGU_PEMBATALAN])
+            ->whereDate('tanggal_transaksi', '>=', $bulanIni)->whereDate('tanggal_transaksi', '<=', today());
         $totalPenjualanBulanIni = (float) (clone $monthly)->sum('total_harga');
-        $pembayaranSah = Pembayaran::where('status_verifikasi','tervalidasi')
+        $pembayaranSah = Pembayaran::where('status_verifikasi', 'tervalidasi')
             ->whereIn('penjualan_id', (clone $monthly)->select('id'))->sum('nominal');
         $komposisiPenjualan = [
-            'ready_stock' => (clone $monthly)->where('jenis_penjualan','ready_stock')->count(),
-            'custom' => (clone $monthly)->where('jenis_penjualan','custom')->count(),
+            'ready_stock' => (clone $monthly)->where('jenis_penjualan', 'ready_stock')->count(),
+            'custom' => (clone $monthly)->where('jenis_penjualan', 'custom')->count(),
         ];
 
         $penjualanBelumTerpenuhi = Penjualan::query()
@@ -55,7 +57,7 @@ class RoleDashboardController extends Controller
             ->count();
 
         $spkAktif = SpkProduksi::query()
-            ->whereNotIn('status', [StatusSpk::DRAF->value, StatusSpk::DITUTUP->value])
+            ->whereNotIn('status', [StatusSpk::DRAF->value, StatusSpk::DISERAHKAN->value, StatusSpk::DITUTUP->value])
             ->count();
 
         $spkLewatTenggat = SpkProduksi::query()
@@ -64,7 +66,7 @@ class RoleDashboardController extends Controller
             ->count();
 
         $qcAgg = PemeriksaanQc::query()
-            ->whereBetween('waktu_selesai',[$bulanIni,now()])
+            ->whereBetween('waktu_selesai', [$bulanIni, now()])
             ->selectRaw('COALESCE(SUM(qty_diperiksa), 0) as total_diperiksa, COALESCE(SUM(qty_gagal), 0) as total_gagal')
             ->first();
 
@@ -73,36 +75,23 @@ class RoleDashboardController extends Controller
             : 0.0;
 
         $rusakPermanenTotal = (int) RusakPermanen::query()
-            ->whereBetween('diputuskan_at',[$bulanIni,now()])
+            ->whereBetween('diputuskan_at', [$bulanIni, now()])
             ->where('status', 'disetujui')
             ->sum('qty_rusak');
 
-        $bahanMenipis = BahanBaku::query()
-            ->leftJoin('item_persediaan', 'item_persediaan.bahan_baku_id', '=', 'bahan_baku.id')
-            ->leftJoin('persediaan', 'persediaan.item_persediaan_id', '=', 'item_persediaan.id')
-            ->where('bahan_baku.is_active', true)
-            ->groupBy('bahan_baku.id', 'bahan_baku.kode_bahan', 'bahan_baku.nama', 'bahan_baku.stok_minimum')
-            ->select([
-                'bahan_baku.id',
-                'bahan_baku.kode_bahan',
-                'bahan_baku.nama',
-                'bahan_baku.stok_minimum',
-                DB::raw('COALESCE(SUM(persediaan.stok_layak - persediaan.stok_teralokasi), 0) as stok_tersedia'),
-            ])
-            ->havingRaw('COALESCE(SUM(persediaan.stok_layak - persediaan.stok_teralokasi), 0) < bahan_baku.stok_minimum')
-            ->get();
+        $bahanMenipis = $this->lowMaterials();
+        $usulanMenunggu = Schema::hasTable('usulan_harga') ? UsulanHarga::where('status', 'menunggu')->count() : 0;
 
         $prTerbuka = PurchaseRequisition::query()
-            ->whereIn('status', [StatusPengadaan::MENUNGGU_PERSETUJUAN->value, StatusPengadaan::DISETUJUI_SEBAGIAN->value, StatusPengadaan::DISETUJUI->value])
+            ->where('status', StatusPengadaan::MENUNGGU_PERSETUJUAN)
             ->count();
 
-        $poTerbuka = PurchaseOrder::query()
-            ->whereIn('status', [StatusPengadaan::DITERBITKAN->value, StatusPengadaan::DITERIMA_SEBAGIAN->value, StatusPengadaan::MENUNGGU_KLAIM->value])
-            ->count();
+        $poTerbuka = $this->openPurchaseOrders();
 
         $kendalaOperasional = [
+            'harga' => $usulanMenunggu,
             'spk_lewat_tenggat' => $spkLewatTenggat,
-            'bahan_menipis' => $bahanMenipis->count(),
+            'bahan_menipis' => $bahanMenipis->total(),
             'rusak_permanen_menunggu' => RusakPermanen::query()->where('status', 'menunggu_keputusan')->count(),
             'pembatalan_menunggu' => PembatalanPenjualan::query()->where('status', 'menunggu_konfirmasi')->count(),
         ];
@@ -113,7 +102,7 @@ class RoleDashboardController extends Controller
             'komposisiPenjualan',
             'penjualanBelumTerpenuhi',
             'spkAktif',
-            'spkLewatTenggat',
+            'qcAgg',
             'tingkatGagalQc',
             'rusakPermanenTotal',
             'bahanMenipis',
@@ -183,7 +172,7 @@ class RoleDashboardController extends Controller
     {
         $stats = [
             'permintaan_custom' => PermintaanProduksi::query()->where('status', 'menunggu_validasi')->count(),
-            'spk_aktif' => SpkProduksi::query()->whereNotIn('status', [StatusSpk::DRAF->value, StatusSpk::DITUTUP->value])->count(),
+            'spk_aktif' => SpkProduksi::query()->whereNotIn('status', [StatusSpk::DRAF->value, StatusSpk::DISERAHKAN->value, StatusSpk::DITUTUP->value])->count(),
             'spk_lewat_tenggat' => SpkProduksi::query()
                 ->whereNotIn('status', [StatusSpk::DISERAHKAN->value, StatusSpk::DITUTUP->value])
                 ->whereDate('tanggal_target_selesai', '<', now()->toDateString())
@@ -200,7 +189,7 @@ class RoleDashboardController extends Controller
 
         $spkAktifList = SpkProduksi::query()
             ->with(['produk', 'permintaanProduksi'])
-            ->whereNotIn('status', [StatusSpk::DITUTUP->value])
+            ->whereNotIn('status', [StatusSpk::DRAF, StatusSpk::DISERAHKAN, StatusSpk::DITUTUP->value])
             ->orderBy('tanggal_target_selesai')
             ->limit(8)
             ->get();
@@ -215,7 +204,7 @@ class RoleDashboardController extends Controller
         $pekerjaanSaya = PenugasanOperator::query()
             ->with(['spkTahap.spkProduksi'])
             ->where('operator_id', $userId)
-            ->whereHas('spkTahap.spkProduksi', fn ($q) => $q->whereNotIn('status',['ditutup','diserahkan']))
+            ->whereHas('spkTahap.spkProduksi', fn ($q) => $q->whereNotIn('status', ['ditutup', 'diserahkan']))
             ->whereIn('status', ['ditugaskan', 'berjalan'])
             ->orderByDesc('ditugaskan_at')
             ->get();
@@ -225,7 +214,7 @@ class RoleDashboardController extends Controller
             ->where('ditugaskan_ke', $userId)
             ->whereIn('status', ['menunggu_perbaikan', 'sedang_diperbaiki'])
             ->orderByDesc('created_at')
-            ->limit(8)
+
             ->get();
 
         $stats = [
@@ -233,7 +222,7 @@ class RoleDashboardController extends Controller
             'rework_aktif' => $reworkSaya->count(),
             'qc_menunggu' => PengajuanQc::query()
                 ->where('diajukan_oleh', $userId)
-                ->where('status', StatusQc::MENUNGGU_QC->value)
+                ->whereIn('status', [StatusQc::MENUNGGU_QC, StatusQc::SEDANG_DIPERIKSA])
                 ->count(),
         ];
 
@@ -243,7 +232,7 @@ class RoleDashboardController extends Controller
     public function stafQc(): View
     {
         $antreanQc = PengajuanQc::query()
-            ->with(['spkProduksi', 'spkTahap', 'pengaju','pemeriksaanQc'])
+            ->with(['spkProduksi', 'spkTahap', 'pengaju', 'pemeriksaanQc'])
             ->whereIn('status', [StatusQc::MENUNGGU_QC->value, StatusQc::SEDANG_DIPERIKSA->value])
             ->orderBy('waktu_pengajuan')
             ->limit(10)
@@ -264,26 +253,12 @@ class RoleDashboardController extends Controller
 
     public function kepalaGudang(): View
     {
-        $bahanMenipis = BahanBaku::query()
-            ->leftJoin('item_persediaan', 'item_persediaan.bahan_baku_id', '=', 'bahan_baku.id')
-            ->leftJoin('persediaan', 'persediaan.item_persediaan_id', '=', 'item_persediaan.id')
-            ->where('bahan_baku.is_active', true)
-            ->groupBy('bahan_baku.id', 'bahan_baku.kode_bahan', 'bahan_baku.nama', 'bahan_baku.stok_minimum')
-            ->select([
-                'bahan_baku.id',
-                'bahan_baku.kode_bahan',
-                'bahan_baku.nama',
-                'bahan_baku.stok_minimum',
-                DB::raw('COALESCE(SUM(persediaan.stok_layak - persediaan.stok_teralokasi), 0) as stok_tersedia'),
-            ])
-            ->havingRaw('COALESCE(SUM(persediaan.stok_layak - persediaan.stok_teralokasi), 0) < bahan_baku.stok_minimum')
-            ->limit(10)
-            ->get();
+        $bahanMenipis = $this->lowMaterials();
 
         $stats = [
-            'bahan_menipis' => $bahanMenipis->count(),
+            'bahan_menipis' => $bahanMenipis->total(),
             'pr_draf' => PurchaseRequisition::query()->where('status', StatusPengadaan::DRAF->value)->count(),
-            'po_terbuka' => PurchaseOrder::query()->whereIn('status', [StatusPengadaan::DITERBITKAN->value, StatusPengadaan::DITERIMA_SEBAGIAN->value])->count(),
+            'po_terbuka' => $this->openPurchaseOrders(),
             'pembatalan_menunggu' => PembatalanPenjualan::query()->where('perlu_konfirmasi_gudang', true)->where('status', 'menunggu_konfirmasi')->count(),
             'opname_draf' => StockOpname::query()->where('status', StatusPengadaan::DRAF->value)->count(),
         ];
@@ -298,7 +273,7 @@ class RoleDashboardController extends Controller
             'pengembalian_bahan' => PengembalianBahan::query()->where('status', 'menunggu_konfirmasi')->count(),
             'serah_terima_produksi' => SerahTerimaProduksi::query()->where('status', 'menunggu_gudang')->count(),
             'penyiapan_barang' => PenyiapanBarang::query()->whereIn('status', ['menunggu_picking', 'picking', 'packing', 'siap_dikeluarkan'])->count(),
-            'po_terbuka' => PurchaseOrder::query()->whereIn('status', [StatusPengadaan::DITERBITKAN->value, StatusPengadaan::DITERIMA_SEBAGIAN->value])->count(),
+            'po_terbuka' => $this->openPurchaseOrders(),
         ];
 
         $antreanPenyiapan = PenyiapanBarang::query()
@@ -316,5 +291,30 @@ class RoleDashboardController extends Controller
             ->get();
 
         return view('dashboards.petugas_gudang', compact('stats', 'antreanPenyiapan', 'antreanPermintaanBahan'));
+    }
+
+    private function openPurchaseOrders(): int
+    {
+        return PurchaseOrder::whereIn('status', [StatusPengadaan::DITERBITKAN, StatusPengadaan::DITERIMA_SEBAGIAN, StatusPengadaan::MENUNGGU_KLAIM])->count();
+    }
+
+    private function lowMaterials(): LengthAwarePaginator
+    {
+        return BahanBaku::query()->with('satuan')
+            ->leftJoin('item_persediaan', 'item_persediaan.bahan_baku_id', '=', 'bahan_baku.id')
+            ->leftJoin('persediaan', 'persediaan.item_persediaan_id', '=', 'item_persediaan.id')
+            ->where('bahan_baku.is_active', true)
+            ->groupBy('bahan_baku.id', 'bahan_baku.satuan_id', 'bahan_baku.kode_bahan', 'bahan_baku.nama', 'bahan_baku.stok_minimum')
+            ->select([
+                'bahan_baku.id',
+                'bahan_baku.satuan_id',
+                'bahan_baku.kode_bahan',
+                'bahan_baku.nama',
+                'bahan_baku.stok_minimum',
+                DB::raw('COALESCE(SUM(persediaan.stok_layak - persediaan.stok_teralokasi), 0) as stok_tersedia'),
+            ])
+            ->havingRaw('COALESCE(SUM(persediaan.stok_layak - persediaan.stok_teralokasi), 0) < bahan_baku.stok_minimum')
+            ->orderBy('stok_tersedia')->orderBy('bahan_baku.id')
+            ->paginate(8, ['*'], 'bahan')->fragment('bahan-menipis');
     }
 }

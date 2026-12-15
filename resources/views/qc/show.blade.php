@@ -1,32 +1,22 @@
 <x-layouts.app
     title="Pemeriksaan QC {{ $pengajuan->nomor_pengajuan_qc }}"
-    pageTitle="Pemeriksaan QC — {{ $pengajuan->nomor_pengajuan_qc }}"
-    pageDescription="{{ $pengajuan->spkProduksi?->nomor_spk }} • {{ $pengajuan->spkTahap?->nama_tahap_snapshot }}"
+    pageTitle="Pemeriksaan {{ $pengajuan->spkTahap?->nama_tahap_snapshot }}"
+    pageDescription="{{ $pengajuan->spkProduksi?->nomor_spk }} · {{ $pengajuan->nomor_pengajuan_qc }}"
     :breadcrumbs="[['label' => 'Antrean QC', 'url' => route('qc.index')], ['label' => $pengajuan->nomor_pengajuan_qc]]"
 >
     <x-ui.acuan :spk="$pengajuan->spkProduksi" />
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="lg:col-span-2 space-y-6">
-            <x-ui.card title="Panduan & Standar Pemeriksaan">
-                <p class="mb-3 text-sm">QC {{ $pengajuan->jenis_pengajuan }} · {{ $pengajuan->batchProduksi?->kode_batch }} · {{ $pengajuan->pengaju?->name }} · {{ $pengajuan->waktu_pengajuan->format('d/m/Y H:i') }}</p>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                    <div class="p-3 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB]">
-                        <span class="text-[#6B7280] block">Produk</span>
-                        <strong class="text-sm text-[#253047]">{{ $pengajuan->spkProduksi?->nama_produk_snapshot }}</strong>
-                    </div>
-                    <div class="p-3 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB]">
-                        <span class="text-[#6B7280] block">Sisa Perlu Diperiksa</span>
-                        <strong class="text-sm text-[#333E5B]">{{ number_format($sisaDiperiksa) }} pcs (dari {{ number_format($pengajuan->qty_diajukan) }} pcs)</strong>
-                    </div>
-                </div>
-                <div class="mt-3 p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-xs">
-                    <strong class="text-blue-950 block mb-0.5">Standar yang Harus Dicek:</strong>
-                    <span class="text-blue-900">{{ $pengajuan->spkTahap?->standar_qc_snapshot ?? 'Sesuai standar kualitas CV Paperbag Abadi' }}</span>
-                </div>
+            <x-ui.card title="Sisa pemeriksaan {{ number_format($sisaDiperiksa, 0, ',', '.') }} pcs">
+                <p class="text-sm mb-2">Sudah diperiksa {{ $pengajuan->qty_diajukan - $sisaDiperiksa }} dari {{ $pengajuan->qty_diajukan }} pcs</p>
+                <progress class="quantity-track" aria-label="Sudah diperiksa" max="{{ $pengajuan->qty_diajukan }}" value="{{ $pengajuan->qty_diajukan - $sisaDiperiksa }}"></progress>
+                <p class="mt-4 text-sm"><strong>Standar mutu</strong></p>
+                <p class="text-sm mt-1">{{ $pengajuan->spkTahap?->standar_qc_snapshot ?? 'Standar belum tercatat. Hubungi Kepala Produksi.' }}</p>
+                <p class="mt-3 text-xs text-slate-600">QC {{ $pengajuan->jenis_pengajuan }} · {{ $pengajuan->batchProduksi?->kode_batch }} · {{ $pengajuan->pengaju?->name }} · {{ $pengajuan->waktu_pengajuan->format('d/m/Y H:i') }}</p>
             </x-ui.card>
 
             @if($sisaDiperiksa > 0 && auth()->user()->can('perform-qc'))
-                <x-ui.card title="Isi Hasil Pemeriksaan" subtitle="Masukkan jumlah diperiksa dan jumlah yang lolos; jumlah gagal dihitung otomatis.">
+                <x-ui.card title="Isi Hasil Pemeriksaan" subtitle="Isi jumlah yang diperiksa dan yang lolos. Sistem menghitung selisihnya.">
                     <form
                         method="POST"
                         action="{{ route('qc.inspect.store', $pengajuan) }}"
@@ -47,8 +37,8 @@
                             <x-ui.input label="Jumlah Diperiksa" name="qty_diperiksa" type="number" min="1" max="{{ $sisaDiperiksa }}" x-model.number="diperiksa" suffix="pcs" required />
                             <x-ui.input label="Jumlah Lolos" name="qty_lolos" type="number" min="0" x-bind:max="diperiksa" x-model.number="lolos" suffix="pcs" required />
                             <div class="space-y-1.5">
-                                <label class="block text-sm font-medium text-[#253047]">Jumlah Gagal (Otomatis)</label>
-                                <input type="number" name="qty_gagal" :value="gagal" readonly class="w-full rounded-lg border border-[#E5E7EB] bg-[#F6F7FB] px-3.5 py-2.5 text-sm font-bold text-[#DC2626]">
+                                <label for="qty-gagal" class="block text-sm font-medium text-[#253047]">Jumlah Gagal (Otomatis)</label>
+                                <input id="qty-gagal" type="number" name="qty_gagal" :value="gagal" readonly class="w-full rounded-lg border border-[#E5E7EB] bg-[#F6F7FB] px-3.5 py-2.5 text-sm font-bold text-[#DC2626]">
                             </div>
                         </div>
 
