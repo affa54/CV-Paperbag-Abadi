@@ -1,135 +1,111 @@
-<x-layouts.app
-    title="Buat Penjualan Ready Stock"
-    pageTitle="Buat Penjualan Ready Stock"
-    pageDescription="Simpan draf tanpa mengubah stok, atau sahkan penjualan untuk mengalokasikan stok dan meneruskan penyiapan ke Gudang."
-    :breadcrumbs="[['label' => 'Penjualan', 'url' => route('penjualan.index')], ['label' => 'Buat Ready Stock']]"
->
+<x-layouts.app title="Pesanan Ready Stock" pageTitle="Pesanan Ready Stock"
+    :breadcrumbs="[['label' => 'Penjualan', 'url' => route('penjualan.index')], ['label' => 'Ready Stock']]">
     @php
-        $produkJson = $produkList->map(fn($p) => [
-            'id' => $p->id,
-            'nama' => $p->kode_produk.' — '.$p->nama.' ('.$p->ukuran_teks.')',
-            'harga' => $p->hargaProduk->map->only(['min_qty','max_qty','harga_satuan']),
-            'foto' => \App\Support\PrivateFile::disk($p->foto_path) ? route('berkas', ['produk', $p->id]) : null,
-            'stok' => (int) $p->stok_tersedia_live,
-        ])->values();
+        $products = $produkList->mapWithKeys(fn ($product) => [$product->id => [
+            'size' => $product->ukuran_teks,
+            'code' => $product->kode_produk,
+            'prices' => $product->hargaAktif->map->only(['min_qty', 'max_qty', 'harga_satuan']),
+            'image' => \App\Support\ProductImage::source($product),
+            'stock' => $product->stok_tersedia_live,
+            'material' => trim($product->bahan_utama.' '.$product->gramatur),
+        ]]);
+        $selected = $produkList->firstWhere('id', request()->integer('produk'));
+        $items = old('items', [['produk_id' => $selected?->id ?? '', 'jumlah_pcs' => max(100, $selected?->hargaAktif->min('min_qty') ?? 1)]]);
     @endphp
-
-    <form
-        method="POST"
-        action="{{ route('penjualan.ready-stock.store') }}"
-        x-data="{
-            produkMap: @js($produkJson),
-            customer: @js(old('pelanggan_id','')), address: @js(old('alamat_pelanggan_id','')),
-            items: @js(old('items', [['produk_id' => '', 'jumlah_pcs' => 100]])),
-            biayaTambahan: 0,
-            diskon: 0,
-            findProduk(id) {
-                return this.produkMap.find(p => String(p.id) === String(id)) || { harga: [], stok: 0 };
-            },
-            price(row) {
-                const rule = this.findProduk(row.produk_id).harga.find(r => row.jumlah_pcs >= r.min_qty && (!r.max_qty || row.jumlah_pcs <= r.max_qty));
-                return Number(rule?.harga_satuan || 0);
-            },
-            subtotal() {
-                return this.items.reduce((sum, row) => sum + (this.price(row) * (Number(row.jumlah_pcs) || 0)), 0);
-            },
-            total() {
-                return Math.max(0, this.subtotal() + Number(this.biayaTambahan || 0) - Number(this.diskon || 0));
-            },
-            rupiah(val) {
-                return 'Rp ' + Number(val || 0).toLocaleString('id-ID');
-            }
-        }"
-        class="space-y-6"
-    >
+    <form method="POST" action="{{ route('penjualan.ready-stock.store') }}"
+        x-data="readyOrder(@js($products), @js($items), @js(old('biaya_tambahan', 0)), @js(old('diskon', 0)))"
+        class="space-y-5">
         @csrf
-
-        <x-ui.card title="1. Informasi Pelanggan & Penyerahan">
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <x-ui.select
-                    label="Pelanggan"
-                    name="pelanggan_id"
-                    x-model="customer" x-on:change="address = ''"
-                    :options="$pelangganList->mapWithKeys(fn($p) => [$p->id => $p->nama.' ('.$p->no_telepon.')'])->toArray()"
-                    required
-                />
-                <x-ui.alamat :pelanggan="$pelangganList" />
-                <x-ui.select label="Sumber Pelayanan" name="sumber_pelayanan" :options="['whatsapp' => 'WhatsApp', 'datang_langsung' => 'Datang Langsung']" selected="whatsapp" required />
-                <x-ui.select label="Metode Penyerahan" name="metode_penyerahan" :options="['ambil_sendiri' => 'Ambil Sendiri', 'dikirim' => 'Dikirim']" selected="dikirim" required />
-                <x-ui.input label="Tanggal Transaksi" name="tanggal_transaksi" type="date" :value="now()->toDateString()" required />
-                <x-ui.input label="Jadwal Pengiriman / Pengambilan" name="jadwal_pengiriman" type="date" />
-                <x-ui.input label="Catatan Transaksi" name="catatan" placeholder="Catatan khusus pelanggan..." />
-            </div>
+        <x-ui.card :padding="false">
+            <x-ui.alamat :pelanggan="$pelangganList">
+                <x-ui.input label="Tanggal transaksi" name="tanggal_transaksi" type="date" :value="today()->toDateString()" required />
+            </x-ui.alamat>
         </x-ui.card>
 
-        <x-ui.card title="2. Pilih Produk Katalog Ready Stock">
-            <x-slot:actions>
-                <x-ui.button type="button" size="sm" variant="secondary" icon="plus" x-on:click="items.push({ produk_id: '', jumlah_pcs: 50 })">
-                    Tambah Baris Produk
-                </x-ui.button>
-            </x-slot:actions>
+        <div class="grid xl:grid-cols-[minmax(0,1fr)_20rem] items-start gap-5">
+            <x-ui.card title="Produk pesanan">
+                <x-slot:actions>
+                    <x-ui.button size="sm" icon="plus" variant="secondary" x-on:click="items.push({produk_id:'', jumlah_pcs:1})"
+                        x-bind:disabled="items.length >= {{ $produkList->count() }}">Tambah produk</x-ui.button>
+                </x-slot:actions>
 
-            <div class="space-y-3">
-                <template x-for="(row, idx) in items" :key="idx">
-                    <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end p-3 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB]">
-                        <div class="md:col-span-5 space-y-1.5">
-                            <label class="block text-xs font-medium text-[#253047]">Produk Katalog <span class="text-[#DC2626]">*</span></label>
-                            <select :name="'items['+idx+'][produk_id]'" x-model="row.produk_id" required class="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm">
-                                <option value="">Pilih produk...</option>
-                                <template x-for="p in produkMap" :key="p.id">
-                                    <option :value="p.id" x-text="p.nama + ' — Stok: ' + p.stok + ' pcs'"></option>
-                                </template>
-                            </select>
-                            <div x-show="row.produk_id" class="flex items-center gap-2 mt-2 text-xs">
-                                <template x-if="findProduk(row.produk_id).foto"><img class="w-20 h-16 object-contain" loading="lazy" :alt="findProduk(row.produk_id).nama" :src="findProduk(row.produk_id).foto"></template>
-                                <span x-show="!findProduk(row.produk_id).foto">Foto belum tersedia</span>
-                                <strong x-show="!price(row)" class="text-red-700">Harga belum tersedia untuk jumlah ini.</strong>
-                                <strong x-show="row.jumlah_pcs > findProduk(row.produk_id).stok" class="text-amber-800">Stok kurang, simpan sebagai draf.</strong>
+                <div class="divide-y divide-line">
+                    <template x-for="(row, index) in items" :key="index">
+                        <div class="py-4 first-of-type:pt-0">
+                            <div class="flex items-center justify-between gap-2 mb-2">
+                                <span class="text-sm font-medium" x-text="'Produk ' + (index + 1)"></span>
+                                <button type="button" x-show="items.length > 1" x-on:click="items.splice(index, 1)"
+                                    class="text-red-700 text-xs font-semibold" :aria-label="'Hapus produk ' + (index + 1)">Hapus</button>
                             </div>
+                            <div class="grid sm:grid-cols-[auto_1fr] gap-2 sm:gap-4 items-center">
+                                <template x-if="products[row.produk_id]">
+                                    <div class="flex items-center gap-3 max-sm:order-last">
+                                        <img :src="products[row.produk_id].image" class="size-16 sm:size-20 object-contain bg-[#f3f1eb] rounded-lg" alt="">
+                                        <div class="text-xs text-slate-600 space-y-1 sm:hidden">
+                                            <strong class="text-ink block" x-text="products[row.produk_id]?.code"></strong>
+                                            <p x-text="products[row.produk_id]?.size + ' · ' + products[row.produk_id]?.material"></p>
+                                            <p x-text="products[row.produk_id]?.stock.toLocaleString('id-ID') + ' pcs tersedia'"></p>
+                                        </div>
+                                    </div>
+                                </template>
+                                <label class="min-w-0 space-y-1.5" :class="products[row.produk_id] ? '' : 'sm:col-span-2'">
+                                    <span class="sr-only" x-text="'Produk ' + (index + 1)"></span>
+                                    <select :name="'items[' + index + '][produk_id]'" x-model="row.produk_id" required
+                                        class="block w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm">
+                                        <option value="">Pilih produk siap jual</option>
+                                        @foreach($produkList as $product)
+                                            <option value="{{ $product->id }}"
+                                                :disabled="items.some((other, i) => i !== index && other.produk_id == {{ $product->id }})">
+                                                {{ $product->nama }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                    <span class="hidden sm:block text-xs text-slate-600" x-show="products[row.produk_id]"
+                                        x-text="[products[row.produk_id]?.code, products[row.produk_id]?.size, products[row.produk_id]?.material, products[row.produk_id]?.stock.toLocaleString('id-ID') + ' pcs tersedia'].join(' · ')"></span>
+                                </label>
+                            </div>
+                            <div class="mt-4 grid grid-cols-[minmax(4rem,5rem)_1fr_1.25fr] gap-2 text-sm items-center">
+                                <label class="text-xs text-slate-600">Jumlah (pcs)
+                                    <input type="number" required min="1" step="1" :name="'items[' + index + '][jumlah_pcs]'"
+                                        x-model.number="row.jumlah_pcs" class="block w-full rounded-lg border border-line p-2.5 text-sm mt-1.5 text-ink">
+                                </label>
+                                <div class="text-right text-xs text-slate-600">Per pcs
+                                    <div class="mt-2 font-medium text-ink text-sm" x-text="price(row) ? rupiah(price(row)) : '—'"></div>
+                                </div>
+                                <div class="text-right text-xs text-slate-600">Subtotal
+                                    <div class="mt-2 font-bold text-ink text-sm" x-text="price(row) ? rupiah(price(row) * row.jumlah_pcs) : '—'"></div>
+                                </div>
+                            </div>
+                            <p x-cloak x-show="row.produk_id && !price(row)" class="mt-3 text-red-700 text-sm">Belum ada harga untuk jumlah ini. Ubah jumlah atau pilih produk lain.</p>
+                            <p x-cloak x-show="row.jumlah_pcs > products[row.produk_id]?.stock" class="mt-3 text-sm text-amber-800">Stok kurang. Kurangi jumlah atau simpan sebagai draf.</p>
                         </div>
-
-                        <div class="md:col-span-2 space-y-1.5">
-                            <label class="block text-xs font-medium text-[#253047]">Jumlah (pcs) <span class="text-[#DC2626]">*</span></label>
-                            <input type="number" min="1" :name="'items['+idx+'][jumlah_pcs]'" x-model.number="row.jumlah_pcs" required class="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm">
-                        </div>
-
-                        <div class="md:col-span-2 text-xs">
-                            <p class="text-[#6B7280]">Harga Satuan</p>
-                            <p class="font-semibold text-[#253047]" x-text="rupiah(price(row))"></p>
-                        </div>
-
-                        <div class="md:col-span-2 text-xs">
-                            <p class="text-[#6B7280]">Subtotal</p>
-                            <p class="font-bold text-[#333E5B]" x-text="rupiah(price(row) * (row.jumlah_pcs || 0))"></p>
-                        </div>
-
-                        <div class="md:col-span-1 flex justify-end">
-                            <button type="button" x-show="items.length > 1" x-on:click="items.splice(idx, 1)" class="p-2 text-[#DC2626] hover:bg-red-50 rounded-lg" title="Hapus baris">
-                                <i data-lucide="trash-2" class="w-4 h-4"></i>
-                            </button>
-                        </div>
-                    </div>
-                </template>
-            </div>
-
-            <div class="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-[#E5E7EB]">
-                <x-ui.input label="Biaya Tambahan (Rp)" name="biaya_tambahan" type="number" x-model.number="biayaTambahan" value="0" />
-                <x-ui.input label="Diskon (Rp)" name="diskon" type="number" x-model.number="diskon" value="0" />
-                <div class="rounded-xl bg-[#333E5B] text-white p-4 flex flex-col justify-center">
-                    <p class="text-xs text-white/75">Total Penjualan</p>
-                    <p class="text-xl font-bold text-[#F4C542]" x-text="rupiah(total())"></p>
+                    </template>
                 </div>
-            </div>
-        </x-ui.card>
-
-        <div class="flex flex-wrap items-center justify-end gap-3">
-            <x-ui.button :href="route('penjualan.index')" variant="ghost">Batal</x-ui.button>
-            <x-ui.button type="submit" name="aksi" value="draf" variant="secondary" icon="save">
-                Simpan Draf
-            </x-ui.button>
-            <x-ui.button type="submit" x-on:click="if (!confirm('Sahkan dan alokasikan stok untuk ' + rupiah(total()) + '?')) $event.preventDefault()" name="aksi" value="sahkan" variant="primary" icon="check-circle-2">
-                Sahkan Penjualan & Alokasikan Stok
-            </x-ui.button>
+                <div class="grid sm:grid-cols-2 gap-4 pt-4 border-t border-line">
+                    <x-ui.input label="Jadwal kirim atau ambil" name="jadwal_pengiriman" type="date" />
+                    <x-ui.input label="Catatan pesanan" name="catatan" placeholder="Opsional" />
+                </div>
+            </x-ui.card>
+            <x-ui.card title="Ringkasan pesanan" class="xl:sticky xl:top-20">
+                <div class="space-y-4">
+                    <div class="flex justify-between text-sm"><span>Subtotal</span><strong x-text="rupiah(subtotal)"></strong></div>
+                    <x-ui.input label="Biaya tambahan (Rp)" name="biaya_tambahan" type="number" min="0" step="0.01" x-model.number="extra" />
+                    <x-ui.input label="Diskon (Rp)" name="diskon" type="number" min="0" step="0.01" x-model.number="discount" />
+                    <div class="border-t border-line pt-4" aria-live="polite">
+                        <p class="text-sm text-slate-600">Total pesanan</p>
+                        <p class="text-2xl font-bold mt-1" x-text="missingPrice ? '—' : rupiah(total)"></p>
+                    </div>
+                    <p class="text-xs leading-relaxed text-slate-600">Stok baru dialokasikan setelah pesanan disahkan.</p>
+                    <div class="grid gap-2">
+                        <x-ui.button type="submit" name="aksi" value="draf" variant="secondary" x-bind:disabled="missingPrice">Simpan draf</x-ui.button>
+                        <x-ui.button type="submit" name="aksi" value="sahkan" x-bind:disabled="unavailable || missingPrice"
+                            x-on:click="if ($el.form.checkValidity() && !confirm('Sahkan pesanan senilai ' + rupiah(total) + ' dan alokasikan stok?')) $event.preventDefault()">
+                            Sahkan pesanan
+                        </x-ui.button>
+                        <x-ui.button :href="route('penjualan.index')" variant="ghost">Batal</x-ui.button>
+                    </div>
+                </div>
+            </x-ui.card>
         </div>
     </form>
 </x-layouts.app>

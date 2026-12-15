@@ -35,7 +35,7 @@ footer { position: fixed; bottom: -25pt; font-size: 8pt; color: #505c70 }
 </header>
 <table class="meta"><tr>
     <td>Kepada<br><strong>{{ $sale->pelanggan->nama }}</strong><br>{{ $sale->pelanggan->no_telepon }}
-        <br>{{ $sale->alamatPelanggan?->alamat_lengkap }} {{ $sale->alamatPelanggan?->kota }}</td>
+        <br>{{ $sale->alamatPelanggan?->tujuan() }}</td>
     <td class="right">Transaksi {{ $sale->tanggal_transaksi->format('d/m/Y') }}<br>Disahkan {{ $sale->disahkan_at->format('d/m/Y') }} · {{ $sale->pengesah?->name }}
         <br>{{ ucfirst(str_replace('_', ' ', $sale->metode_penyerahan)) }} · {{ $sale->status->label() }}</td>
 </tr></table>

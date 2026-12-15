@@ -19,7 +19,10 @@
     </div>
 
     <p><strong>Pelanggan:</strong> {{ $pengeluaran->penjualan?->pelanggan?->nama }} ({{ $pengeluaran->penjualan?->pelanggan?->no_telepon }})</p>
-    <p><strong>Tujuan:</strong> {{ $pengeluaran->penjualan?->alamatPelanggan?->alamat_lengkap ?? 'Ambil Sendiri di Lokasi' }}</p>
+    <p><strong>Tujuan:</strong> {{ $pengeluaran->penjualan?->metode_penyerahan === 'ambil_sendiri' ? 'Ambil sendiri di lokasi' : ($pengeluaran->penjualan?->alamatPelanggan?->tujuan() ?? 'Alamat belum tercatat') }}
+        @if($tujuan = $pengeluaran->penjualan?->alamatPelanggan)
+            <br>{{ $tujuan->nama_penerima }} · {{ $tujuan->no_telepon }}
+        @endif</p>
     <p><strong>Tanggal Keluar:</strong> {{ $pengeluaran->tanggal_keluar?->format('d/m/Y') }} | <strong>Penerima dari Gudang:</strong> {{ $pengeluaran->pihak_penerima_gudang }}</p>
 
     <table>

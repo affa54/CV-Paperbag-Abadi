@@ -14,6 +14,7 @@ use App\Models\Persediaan;
 use App\Models\Produk;
 use App\Models\Satuan;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -81,12 +82,29 @@ class StockService
 
     public function availableForProduk(int $produkId): int
     {
-        $total = Persediaan::query()
-            ->whereHas('itemPersediaan', fn ($q) => $q->where('jenis_item', 'ready_stock')->where('produk_id', $produkId))
-            ->selectRaw('COALESCE(SUM(stok_layak - stok_teralokasi), 0) as tersedia')
-            ->value('tersedia');
+        return $this->availableByProduct([$produkId])->get($produkId, 0);
+    }
 
-        return max(0, (int) floor((float) $total));
+    /** @param Collection<int, Produk> $products */
+    public function loadProductStock(Collection $products): void
+    {
+        $balances = $this->availableByProduct($products->pluck('id')->all());
+        foreach ($products as $product) {
+            $product->setAttribute('stok_tersedia_live', $balances->get($product->id, 0));
+        }
+    }
+
+    /** @return Collection<int, int> */
+    private function availableByProduct(array $productIds): Collection
+    {
+        return Persediaan::query()
+            ->join('item_persediaan as item', 'persediaan.item_persediaan_id', '=', 'item.id')
+            ->where('item.jenis_item', 'ready_stock')
+            ->whereIn('item.produk_id', $productIds)
+            ->groupBy('item.produk_id')
+            ->selectRaw('item.produk_id, SUM(persediaan.stok_layak - persediaan.stok_teralokasi) as tersedia')
+            ->pluck('tersedia', 'produk_id')
+            ->map(fn ($quantity): int => max(0, (int) floor((float) $quantity)));
     }
 
     public function availableForBahan(int $bahanId): float
@@ -266,6 +284,7 @@ class StockService
             $sisaAlokasi = max(0.0, (float) $lockedAlokasi->qty_dialokasikan - (float) $lockedAlokasi->qty_dikeluarkan);
             if ($sisaAlokasi <= 0) {
                 $lockedAlokasi->update(['status' => 'selesai']);
+
                 return;
             }
 
@@ -313,7 +332,7 @@ class StockService
             $lockedAlokasi = AlokasiStok::query()->whereKey($alokasi->id)->lockForUpdate()->firstOrFail();
             $sisaAlokasi = (float) $lockedAlokasi->qty_dialokasikan - (float) $lockedAlokasi->qty_dikeluarkan;
 
-            if (! in_array($lockedAlokasi->status, ['aktif','sebagian_keluar'], true) || $qtyKeluar > $sisaAlokasi) {
+            if (! in_array($lockedAlokasi->status, ['aktif', 'sebagian_keluar'], true) || $qtyKeluar > $sisaAlokasi) {
                 throw new RuntimeException('Jumlah barang keluar melebihi sisa alokasi aktif.');
             }
 
@@ -636,11 +655,11 @@ class StockService
     public function defaultFinishedGoodsLocationId(bool $isCustom = false): int
     {
         if ($isCustom) {
-            return LokasiPenyimpanan::where('is_active',true)->where('kode_lokasi','ZONA-CUSTOM')->value('id')
+            return LokasiPenyimpanan::where('is_active', true)->where('kode_lokasi', 'ZONA-CUSTOM')->value('id')
                 ?? $this->defaultFinishedGoodsLocationId();
         }
 
-        return LokasiPenyimpanan::where('is_active',true)->where('zona','barang_jadi')->firstOrFail()->id;
+        return LokasiPenyimpanan::where('is_active', true)->where('zona', 'barang_jadi')->firstOrFail()->id;
     }
 
     protected function recordMutation(
@@ -679,10 +698,11 @@ class StockService
             'created_at' => now(),
         ]);
     }
+
     private function validateAllocation(Penjualan $order, DetailPenjualan $detail, float $qty, string $jenis): void
     {
         $line = DetailPenjualan::lockForUpdate()->findOrFail($detail->id);
-        $reserved = $line->alokasiStok()->where('status','!=','dilepas')->sum('qty_dialokasikan');
+        $reserved = $line->alokasiStok()->where('status', '!=', 'dilepas')->sum('qty_dialokasikan');
         if ($line->penjualan_id !== $order->id || $order->jenis_penjualan !== $jenis || $reserved + $qty > $line->jumlah_pcs) {
             throw new RuntimeException('Sumber atau jumlah alokasi tidak sesuai pesanan.');
         }

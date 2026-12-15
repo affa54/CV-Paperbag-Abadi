@@ -1,94 +1,109 @@
-<x-layouts.app
-    title="Katalog Produk"
-    pageTitle="Katalog Produk Paperbag"
-    pageDescription="Daftar produk Ready Stock dan template Custom beserta harga berlaku dan stok tersedia dari Gudang."
-    :breadcrumbs="[['label' => 'Katalog Produk']]"
->
+<x-layouts.app title="Katalog Produk" pageTitle="Katalog paperbag"
+    :breadcrumbs="[['label' => 'Katalog Produk']]">
     <x-slot:primaryAction>
-        <form id="form-katalog-pdf" data-download method="POST" action="{{ route('master.produk.katalog-pdf') }}" class="inline">
-            @csrf
-            <x-ui.button type="submit" variant="secondary" icon="file-down">
-                Cetak Katalog PDF
-            </x-ui.button>
-        </form>
+        <x-ui.button variant="secondary" icon="file-down" type="submit" form="form-katalog-pdf" class="max-sm:px-3 max-sm:text-xs"><span class="hidden sm:inline">Unduh katalog PDF</span><span class="sm:hidden">Unduh PDF</span></x-ui.button>
         @can('create', \App\Models\Produk::class)
-            <x-ui.button variant="primary" icon="plus" x-data="" x-on:click="$dispatch('open-modal', 'modal-tambah-produk')">
-                Tambah Produk
+            <x-ui.button variant="primary" icon="plus" class="max-sm:px-3 max-sm:text-xs" x-data="" x-on:click="$dispatch('open-modal', 'modal-tambah-produk')">
+                Tambah produk
             </x-ui.button>
         @endcan
     </x-slot:primaryAction>
 
-    <x-ui.card :padding="false">
-        <div class="p-4 border-b border-[#E5E7EB]">
-            <form method="GET" action="{{ route('master.produk.index') }}" class="flex flex-wrap items-end gap-3">
-                <div class="flex-1 min-w-[220px]">
-                    <x-ui.input label="Cari Produk" name="q" :value="$search" placeholder="Kode, nama produk, atau bahan..." />
-                </div>
-                <div class="w-48">
-                    <x-ui.select label="Jenis Produk" name="jenis" placeholder="Semua Jenis" :selected="$jenis" :options="['ready_stock' => 'Ready Stock', 'custom_template' => 'Template Custom']" />
-                </div>
-                <div class="flex gap-2">
-                    <x-ui.button type="submit" variant="secondary" icon="search">Filter</x-ui.button>
-                    @if($search !== '' || $jenis !== '')
-                        <x-ui.button :href="route('master.produk.index')" variant="ghost">Reset</x-ui.button>
-                    @endif
-                </div>
-            </form>
+    <form method="GET" action="{{ route('master.produk.index') }}" class="flex items-center flex-wrap gap-3">
+        <label class="flex-1 min-w-48 relative">
+            <span class="sr-only">Cari produk</span>
+            <i data-lucide="search" class="size-4 absolute top-3.5 left-3.5 text-muted"></i>
+            <input type="search" name="q" value="{{ $search }}" placeholder="Cari nama, kode, bahan atau warna"
+                class="bg-white border border-line text-sm rounded-lg w-full pl-10 pr-3 h-11">
+        </label>
+        <select name="jenis" class="bg-white rounded-lg border border-line h-11 text-sm px-3" aria-label="Jenis produk">
+            <option value="">Semua jenis</option>
+            <option value="ready_stock" @selected($jenis === 'ready_stock')>Ready Stock</option>
+            <option value="custom_template" @selected($jenis === 'custom_template')>Custom</option>
+        </select>
+        <x-ui.button type="submit" variant="secondary">Cari</x-ui.button>
+        @if($search !== '' || $jenis !== '')
+            <a class="text-sm underline" href="{{ route('master.produk.index') }}">Reset</a>
+        @endif
+    </form>
+
+    <form id="form-katalog-pdf" data-download method="POST" action="{{ route('master.produk.katalog-pdf') }}"
+        x-data="{ selected: [] }" class="space-y-4">
+        @csrf
+        <input type="hidden" name="q" value="{{ $search }}">
+        <input type="hidden" name="jenis" value="{{ $jenis }}">
+        <div class="flex items-center justify-between flex-wrap gap-2 text-sm">
+            <strong>{{ $produk->total() }} produk</strong>
+            @if($produk->isNotEmpty())
+                <span class="text-slate-600 text-xs" x-show="!selected.length">PDF memuat semua produk aktif dalam hasil pencarian atau hanya yang dicentang.</span>
+                <button x-cloak type="button" class="font-semibold underline underline-offset-4" x-show="selected.length"
+                    x-on:click="selected = []" x-text="selected.length + ' dipilih untuk PDF · Hapus pilihan'"></button>
+            @endif
         </div>
-
-        <x-ui.table :headers="['Pilih PDF', 'Kode', 'Nama Produk', 'Ukuran & Bahan', 'Harga Berlaku', 'Stok Tersedia', 'Status', 'Tindakan']">
+        <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-5">
             @forelse($produk as $item)
-                @php $hargaDasar = $item->hargaProduk->first(); @endphp
-                <tr>
-                    <td class="px-4 py-3">
-                        <input type="checkbox" name="produk_ids[]" value="{{ $item->id }}" form="form-katalog-pdf" class="rounded border-[#E5E7EB] text-[#333E5B]">
-                    </td>
-                    <td class="px-4 py-3 font-medium text-[#253047]"><x-ui.berkas jenis="produk" :id="$item->id" :path="$item->foto_path" :label="$item->nama" compact />{{ $item->kode_produk }}</td>
-                    <td class="px-4 py-3">
-                        <p class="font-medium text-[#253047]">{{ $item->nama }}</p>
-                        <p class="text-xs text-[#6B7280]">{{ $item->jenis_produk === 'ready_stock' ? 'Ready Stock' : 'Template Custom' }}</p>
-                    </td>
-                    <td class="px-4 py-3 text-xs text-[#6B7280]">
-                        <p>{{ $item->ukuran_teks }}</p>
-                        <p>{{ $item->bahan_utama }} {{ $item->gramatur }}</p>
-                    </td>
-                    <td class="px-4 py-3 font-medium text-[#253047]">
-                        @if($hargaDasar)
-                            Rp {{ number_format((float) $hargaDasar->harga_satuan, 0, ',', '.') }}
-                            <span class="block text-[11px] font-normal text-[#6B7280]">Min. {{ $hargaDasar->min_qty }} {{ $item->satuan?->kode }}</span>
-                        @else
-                            <span class="text-xs text-[#D97706]">Belum ditetapkan</span>
+                @php
+                    $price = $item->hargaAktif->sortBy('min_qty')->first();
+                    $ready = $item->jenis_produk === 'ready_stock';
+                    $image = \App\Support\ProductImage::source($item);
+                @endphp
+                <article class="bg-white border border-line rounded-xl overflow-hidden flex flex-col has-checked:ring-2 has-checked:ring-brand">
+                    <div class="relative bg-[#f3f1eb]">
+                        <img src="{{ $image }}" alt="{{ $item->nama }}" loading="lazy" class="w-full h-44 object-contain">
+                        @if($item->is_active)
+                            <label class="absolute left-3 top-3 inline-flex items-center gap-1.5 text-xs text-brand bg-white/95 rounded-md cursor-pointer px-2 py-1.5">
+                                <input x-model="selected" type="checkbox" name="produk_ids[]" value="{{ $item->id }}" class="size-4"
+                                    aria-label="Masukkan {{ $item->nama }} ke PDF"> PDF
+                            </label>
                         @endif
-                    </td>
-                    <td class="px-4 py-3 font-semibold text-[#253047]">
-                        {{ $item->jenis_produk === 'ready_stock' ? number_format((int) $item->stok_tersedia_live).' '.$item->satuan?->kode : 'Sesuai pesanan' }}
-                    </td>
-                    <td class="px-4 py-3">
-                        <x-ui.badge :variant="$item->is_active ? 'green' : 'red'">
-                            {{ $item->is_active ? 'Aktif' : 'Nonaktif' }}
-                        </x-ui.badge>
-                    </td>
-                    <td class="px-4 py-3">
-                        @can('update', $item)
-                            <x-ui.button size="sm" variant="secondary" x-data="" x-on:click="$dispatch('open-modal', 'modal-edit-produk-{{ $item->id }}')">
-                                Ubah Info
-                            </x-ui.button>
-                        @else
-                            <span class="text-xs text-[#6B7280]">Hanya baca</span>
-                        @endcan
-                    </td>
-                </tr>
+                        @if(str_starts_with($image, 'data:image/svg'))
+                            <span class="absolute right-3 bottom-2 text-[11px] text-slate-600">Ilustrasi</span>
+                        @endif
+                    </div>
+                    <div class="px-4 pt-4 pb-3 flex flex-col grow">
+                        <div class="flex justify-between items-start text-xs text-slate-600 gap-2">
+                            <span>{{ $item->kode_produk }}</span>
+                            <span class="font-semibold {{ $item->is_active ? 'text-emerald-800' : 'text-red-800' }}">
+                                {{ ! $item->is_active ? 'Nonaktif' : ($ready ? number_format($item->stok_tersedia_live, 0, ',', '.').' pcs tersedia' : 'Custom') }}
+                            </span>
+                        </div>
+                        <h2 class="text-base font-bold mt-2">{{ $item->nama }}</h2>
+                        <p class="mt-1 mb-4 text-sm text-slate-600">{{ str_replace(' x ', ' × ', $item->ukuran_teks) }} · {{ $item->bahan_utama }} {{ $item->gramatur }}</p>
+                        <div class="mt-auto flex gap-2 flex-wrap justify-between items-center border-t border-line pt-3">
+                            <div class="text-sm">
+                                @if($ready && $price)
+                                    <strong class="text-base">Rp {{ number_format($price->harga_satuan, 0, ',', '.') }}</strong> / {{ strtolower($item->satuan->kode) }}
+                                    @if($price->min_qty > 1 || $price->max_qty)
+                                        <p class="text-xs text-slate-600">{{ $price->min_qty }}{{ $price->max_qty ? '–'.$price->max_qty : '+' }} pcs</p>
+                                    @endif
+                                @else
+                                    {{ $ready ? 'Belum ada harga' : 'Sesuai spesifikasi' }}
+                                @endif
+                            </div>
+                            <div class="flex items-center gap-2">
+                                @can('update', $item)
+                                    <button type="button" class="p-2 text-brand hover:bg-canvas rounded-lg" title="Ubah produk"
+                                        aria-label="Ubah {{ $item->nama }}" x-on:click="$dispatch('open-modal', 'modal-edit-produk-{{ $item->id }}')">
+                                        <i data-lucide="file-edit" class="size-4"></i>
+                                    </button>
+                                @endcan
+                                @can('create', \App\Models\Penjualan::class)
+                                    @if($item->is_active && (! $ready || $price))
+                                        <x-ui.button size="sm" :href="route($ready ? 'penjualan.ready-stock.create' : 'penjualan.custom.create', ['produk' => $item->id])">
+                                            {{ $ready ? 'Pesan' : 'Buat custom' }}
+                                        </x-ui.button>
+                                    @endif
+                                @endcan
+                            </div>
+                        </div>
+                    </div>
+                </article>
             @empty
-                <tr>
-                    <td colspan="8">
-                        <x-ui.empty-state icon="shopping-bag" title="Katalog produk kosong" description="Tambahkan produk paperbag terlebih dahulu." />
-                    </td>
-                </tr>
+                <p class="col-span-full rounded-xl border border-line bg-white p-8 text-center">Tidak ada produk yang cocok. Coba nama atau bahan lain.</p>
             @endforelse
-        </x-ui.table>
-
-        <x-ui.pagination :paginator="$produk" />
-    </x-ui.card>
+        </div>
+    </form>
+    <x-ui.pagination :paginator="$produk" />
 
     @can('create', \App\Models\Produk::class)
         <x-ui.modal name="modal-tambah-produk" title="Tambah Produk ke Katalog" maxWidth="lg">

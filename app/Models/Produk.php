@@ -58,6 +58,15 @@ class Produk extends Model
         return $this->hasMany(HargaProduk::class, 'produk_id');
     }
 
+    public function hargaAktif(): HasMany
+    {
+        return $this->hargaProduk()
+            ->where('is_active', true)
+            ->whereDate('berlaku_mulai', '<=', today())
+            ->where(fn ($query) => $query->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai', '>=', today()))
+            ->orderByDesc('min_qty')->orderByDesc('berlaku_mulai')->orderByDesc('id');
+    }
+
     public function itemPersediaan(): HasOne
     {
         return $this->hasOne(ItemPersediaan::class, 'produk_id');

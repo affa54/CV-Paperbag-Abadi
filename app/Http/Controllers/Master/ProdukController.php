@@ -7,15 +7,32 @@ use App\Models\Produk;
 use App\Models\Satuan;
 use App\Services\StockService;
 use App\Support\AuditLogger;
+use App\Support\PrivateFile;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class ProdukController extends Controller
 {
+    private function catalog(string $search, string $type): Builder
+    {
+        return Produk::query()
+            ->with(['satuan', 'hargaAktif'])
+            ->when($search !== '', fn ($query) => $query->where(function ($match) use ($search): void {
+                $match->where('nama', 'like', "%{$search}%")
+                    ->orWhere('kode_produk', 'like', "%{$search}%")
+                    ->orWhere('bahan_utama', 'like', "%{$search}%")
+                    ->orWhere('warna_default', 'like', "%{$search}%");
+            }))
+            ->when($type !== '', fn ($query) => $query->where('jenis_produk', $type))
+            ->orderByDesc('is_active')->orderByDesc('jenis_produk')->orderBy('nama')->orderBy('id');
+    }
+
     public function index(Request $request, StockService $stockService): View
     {
         $this->authorize('viewAny', Produk::class);
@@ -23,24 +40,8 @@ class ProdukController extends Controller
         $search = trim((string) $request->string('q'));
         $jenis = (string) $request->string('jenis');
 
-        $produk = Produk::query()
-            ->with(['satuan', 'hargaProduk' => fn ($q) => $q->where('is_active', true)->whereDate('berlaku_mulai','<=',today())->where(fn ($q) => $q->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai','>=',today()))->orderBy('min_qty')->orderByDesc('berlaku_mulai')->orderByDesc('id')])
-            ->when($search !== '', function ($q) use ($search) {
-                $q->where(function ($sub) use ($search) {
-                    $sub->where('nama', 'like', "%{$search}%")
-                        ->orWhere('kode_produk', 'like', "%{$search}%")
-                        ->orWhere('bahan_utama', 'like', "%{$search}%");
-                });
-            })
-            ->when($jenis !== '', fn ($q) => $q->where('jenis_produk', $jenis))
-            ->orderBy('nama')
-            ->paginate(12)
-            ->withQueryString();
-
-        $produk->getCollection()->transform(function (Produk $item) use ($stockService) {
-            $item->setAttribute('stok_tersedia_live', $stockService->availableForProduk($item->id));
-            return $item;
-        });
+        $produk = $this->catalog($search, $jenis)->paginate(12)->withQueryString();
+        $stockService->loadProductStock($produk->getCollection());
 
         return view('master.produk.index', [
             'produk' => $produk,
@@ -73,35 +74,35 @@ class ProdukController extends Controller
             'deskripsi' => ['nullable', 'string'],
         ]);
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $request) {
-        $fotoPath = $request->hasFile('foto')
-            ? \App\Support\PrivateFile::store($request->file('foto'), 'produk')
-            : null;
+        return DB::transaction(function () use ($validated, $request) {
+            $fotoPath = $request->hasFile('foto')
+                ? PrivateFile::store($request->file('foto'), 'produk')
+                : null;
 
-        $produk = Produk::create([
-            'kode_produk' => strtoupper(trim($validated['kode_produk'])),
-            'nama' => $validated['nama'],
-            'jenis_produk' => $validated['jenis_produk'],
-            'satuan_id' => $validated['satuan_id'],
-            'ukuran_teks' => $validated['ukuran_teks'],
-            'panjang_cm' => $validated['panjang_cm'] ?? null,
-            'lebar_cm' => $validated['lebar_cm'] ?? null,
-            'tinggi_cm' => $validated['tinggi_cm'] ?? null,
-            'bahan_utama' => $validated['bahan_utama'],
-            'gramatur' => $validated['gramatur'] ?? null,
-            'warna_default' => $validated['warna_default'] ?? null,
-            'jenis_tali_default' => $validated['jenis_tali_default'] ?? null,
-            'finishing_default' => $validated['finishing_default'] ?? null,
-            'stok_minimum' => $validated['stok_minimum'],
-            'foto_path' => $fotoPath,
-            'deskripsi' => $validated['deskripsi'] ?? null,
-            'is_active' => true,
-            'created_by' => $request->user()->id,
-        ]);
+            $produk = Produk::create([
+                'kode_produk' => strtoupper(trim($validated['kode_produk'])),
+                'nama' => $validated['nama'],
+                'jenis_produk' => $validated['jenis_produk'],
+                'satuan_id' => $validated['satuan_id'],
+                'ukuran_teks' => $validated['ukuran_teks'],
+                'panjang_cm' => $validated['panjang_cm'] ?? null,
+                'lebar_cm' => $validated['lebar_cm'] ?? null,
+                'tinggi_cm' => $validated['tinggi_cm'] ?? null,
+                'bahan_utama' => $validated['bahan_utama'],
+                'gramatur' => $validated['gramatur'] ?? null,
+                'warna_default' => $validated['warna_default'] ?? null,
+                'jenis_tali_default' => $validated['jenis_tali_default'] ?? null,
+                'finishing_default' => $validated['finishing_default'] ?? null,
+                'stok_minimum' => $validated['stok_minimum'],
+                'foto_path' => $fotoPath,
+                'deskripsi' => $validated['deskripsi'] ?? null,
+                'is_active' => true,
+                'created_by' => $request->user()->id,
+            ]);
 
-        AuditLogger::record('create_produk', $request->user(), $produk, $produk->kode_produk, null, $produk->only(['kode_produk', 'nama', 'jenis_produk']), $request);
+            AuditLogger::record('create_produk', $request->user(), $produk, $produk->kode_produk, null, $produk->only(['kode_produk', 'nama', 'jenis_produk']), $request);
 
-        return back()->with('status', "Produk {$produk->nama} berhasil ditambahkan ke katalog.");
+            return back()->with('status', "Produk {$produk->nama} berhasil ditambahkan ke katalog.");
         });
     }
 
@@ -126,16 +127,17 @@ class ProdukController extends Controller
         if ($produk->jenis_produk !== $validated['jenis_produk'] && ($produk->detailPenjualan()->exists() || $produk->itemPersediaan()->exists() || $produk->hargaProduk()->exists())) {
             return back()->with('error', 'Jenis produk yang sudah digunakan tidak dapat diubah.');
         }
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($produk, $validated, $request) {
-        if ($request->hasFile('foto')) {
-            $validated['foto_path'] = \App\Support\PrivateFile::store($request->file('foto'), 'produk');
-        }
-        $old = $produk->only(['kode_produk', 'nama', 'ukuran_teks', 'bahan_utama', 'is_active']);
-        $produk->update($validated + ['kode_produk' => strtoupper(trim($validated['kode_produk']))]);
 
-        AuditLogger::record('update_produk', $request->user(), $produk, $produk->kode_produk, $old, $produk->only(['kode_produk', 'nama', 'is_active']), $request);
+        return DB::transaction(function () use ($produk, $validated, $request) {
+            if ($request->hasFile('foto')) {
+                $validated['foto_path'] = PrivateFile::store($request->file('foto'), 'produk');
+            }
+            $old = $produk->only(['kode_produk', 'nama', 'ukuran_teks', 'bahan_utama', 'is_active']);
+            $produk->update($validated + ['kode_produk' => strtoupper(trim($validated['kode_produk']))]);
 
-        return back()->with('status', "Informasi katalog {$produk->nama} berhasil diperbarui.");
+            AuditLogger::record('update_produk', $request->user(), $produk, $produk->kode_produk, $old, $produk->only(['kode_produk', 'nama', 'is_active']), $request);
+
+            return back()->with('status', "Informasi katalog {$produk->nama} berhasil diperbarui.");
         });
     }
 
@@ -143,18 +145,22 @@ class ProdukController extends Controller
     {
         $this->authorize('viewAny', Produk::class);
 
-        $ids = array_filter((array) $request->input('produk_ids', []));
-
-        $items = Produk::query()
-            ->with(['satuan', 'hargaProduk' => fn ($q) => $q->where('is_active', true)->whereDate('berlaku_mulai','<=',today())->where(fn ($q) => $q->whereNull('berlaku_sampai')->orWhereDate('berlaku_sampai','>=',today()))->orderBy('min_qty')->orderByDesc('berlaku_mulai')->orderByDesc('id')])
+        $filters = $request->validate([
+            'produk_ids' => ['nullable', 'array'],
+            'produk_ids.*' => ['integer', 'distinct', 'exists:produk,id,is_active,1'],
+            'q' => ['nullable', 'string'],
+            'jenis' => ['nullable', 'in:ready_stock,custom_template'],
+        ]);
+        $ids = $filters['produk_ids'] ?? [];
+        $items = $this->catalog($filters['q'] ?? '', $filters['jenis'] ?? '')
             ->where('is_active', true)
-            ->when(count($ids) > 0, fn ($q) => $q->whereIn('id', $ids))
-            ->orderBy('nama')
-            ->get()
-            ->map(function (Produk $item) use ($stockService) {
-                $item->setAttribute('stok_tersedia_live', $stockService->availableForProduk($item->id));
-                return $item;
-            });
+            ->when($ids, fn ($query) => $query->whereIn('id', $ids))
+            ->get();
+        if ($items->isEmpty()) {
+            return back()->with('error', 'Tidak ada produk aktif untuk dicetak.');
+        }
+
+        $stockService->loadProductStock($items);
 
         $pdf = Pdf::loadView('pdf.katalog_produk', [
             'items' => $items,

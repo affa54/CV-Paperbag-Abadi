@@ -158,18 +158,70 @@
 
         {{-- Tab 1: Ringkasan Pesanan & Desain --}}
         <div x-show="tab === 'ringkasan'" class="space-y-6">
-            <x-ui.card title="Rincian Produk" :padding="false">
-                <x-ui.table :headers="['Produk / Item', 'Ukuran & Bahan', 'Jumlah', 'Harga Satuan', 'Subtotal']">
-                    @foreach($penjualan->detailPenjualan as $detail)
-                        <tr>
-                            <td class="px-4 py-3 font-medium">@if($detail->produk)<x-ui.berkas jenis="produk" :id="$detail->produk_id" :path="$detail->produk->foto_path" :label="$detail->nama_item_snapshot" compact />@endif {{ $detail->nama_item_snapshot }}</td>
-                            <td class="px-4 py-3 text-xs text-[#6B7280]">{{ $detail->ukuran_snapshot }} • {{ $detail->bahan_snapshot }}</td>
-                            <td class="px-4 py-3 font-semibold">{{ number_format($detail->jumlah_pcs) }} pcs</td>
-                            <td class="px-4 py-3">Rp {{ number_format((float) $detail->harga_satuan_snapshot, 0, ',', '.') }}</td>
-                            <td class="px-4 py-3 font-semibold">Rp {{ number_format((float) $detail->subtotal, 0, ',', '.') }}</td>
-                        </tr>
-                    @endforeach
-                </x-ui.table>
+            @php
+                $rupiah = static fn (string $value): string => 'Rp '.number_format((float) $value, str_ends_with($value, '.00') ? 0 : 2, ',', '.');
+            @endphp
+            <x-ui.card :padding="false">
+                <div class="grid xl:grid-cols-[minmax(0,1fr)_19rem] divide-y xl:divide-y-0 xl:divide-x divide-line text-sm">
+                    <section class="p-5">
+                        <h2 class="font-bold text-base">Rincian produk</h2>
+                        <ul class="divide-y divide-line">
+                            @foreach($penjualan->detailPenjualan as $detail)
+                                <li class="flex gap-3 items-start py-4 last:pb-0">
+                                    @if($detail->produk)
+                                        <div class="shrink-0 text-center">
+                                            <img src="{{ \App\Support\ProductImage::source($detail->produk) }}" alt=""
+                                                class="size-16 object-contain bg-[#f3f1eb] rounded-lg">
+                                            @if($penjualan->jenis_penjualan === 'custom')
+                                                <span class="text-xs text-slate-600">Contoh</span>
+                                            @endif
+                                        </div>
+                                    @endif
+                                    <div class="flex-1 grid sm:grid-cols-[1fr_auto] gap-2">
+                                        <div>
+                                            <strong>{{ $detail->nama_item_snapshot }}</strong>
+                                            <p class="mt-1 text-slate-600">{{ $detail->ukuran_snapshot }} · {{ $detail->bahan_snapshot }}</p>
+                                            <p class="mt-1">{{ number_format($detail->jumlah_pcs, 0, ',', '.') }} pcs × {{ $rupiah($detail->harga_satuan_snapshot) }}</p>
+                                        </div>
+                                        <strong>{{ $rupiah($detail->subtotal) }}</strong>
+                                    </div>
+                                </li>
+                            @endforeach
+                        </ul>
+                        @if($penjualan->biaya_tambahan > 0 || $penjualan->diskon > 0)
+                            <dl class="mt-4 pt-3 border-t border-line space-y-1">
+                                @if($penjualan->biaya_tambahan > 0)
+                                    <div class="flex justify-between"><dt>Biaya tambahan</dt><dd>{{ $rupiah($penjualan->biaya_tambahan) }}</dd></div>
+                                @endif
+                                @if($penjualan->diskon > 0)
+                                    <div class="flex justify-between"><dt>Diskon</dt><dd>− {{ $rupiah($penjualan->diskon) }}</dd></div>
+                                @endif
+                                <div class="flex justify-between font-bold"><dt>Total</dt><dd>{{ $rupiah($penjualan->total_harga) }}</dd></div>
+                            </dl>
+                        @endif
+                    </section>
+                    <section class="p-5 leading-relaxed break-words">
+                        @if($penjualan->metode_penyerahan === 'ambil_sendiri')
+                            <h2 class="font-bold text-base mb-2">Ambil sendiri</h2>
+                            <p>{{ $penjualan->pelanggan?->nama }} · {{ $penjualan->pelanggan?->no_telepon }}</p>
+                        @else
+                            <h2 class="font-bold text-base mb-2">Dikirim ke</h2>
+                            @if($destination = $penjualan->alamatPelanggan)
+                                <p class="font-semibold">{{ $destination->nama_penerima }}</p>
+                                <p>{{ $destination->no_telepon }}</p>
+                                <p class="text-slate-600 whitespace-pre-line">{{ $destination->tujuan() }}</p>
+                            @else
+                                <p>Alamat belum tercatat.</p>
+                            @endif
+                        @endif
+                        @if($penjualan->jadwal_pengiriman)
+                            <p class="mt-2 font-medium">{{ $penjualan->jenis_penjualan === 'custom' ? 'Target selesai' : 'Jadwal' }} · {{ $penjualan->jadwal_pengiriman->format('d/m/Y') }}</p>
+                        @endif
+                        @if($penjualan->catatan)
+                            <p class="mt-2 whitespace-pre-line">{{ $penjualan->catatan }}</p>
+                        @endif
+                    </section>
+                </div>
             </x-ui.card>
 
             @if($penjualan->jenis_penjualan === 'custom' && $revisiAktif)
@@ -398,6 +450,7 @@
                         <div><dt class="text-[#6B7280]">Nama</dt><dd class="font-semibold">{{ $penjualan->pelanggan?->nama }}</dd></div>
                         <div><dt class="text-[#6B7280]">Telepon / WA</dt><dd>{{ $penjualan->pelanggan?->no_telepon }}</dd></div>
                         <div><dt class="text-[#6B7280]">Metode Penyerahan</dt><dd class="capitalize">{{ str_replace('_', ' ', $penjualan->metode_penyerahan) }}</dd></div>
+
                     </dl>
                 </x-ui.card>
 

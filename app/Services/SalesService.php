@@ -9,6 +9,7 @@ use App\Models\DesainCustom;
 use App\Models\DetailBiayaCustom;
 use App\Models\DetailPenjualan;
 use App\Models\DetailPenyiapan;
+use App\Models\Pelanggan;
 use App\Models\PembatalanPenjualan;
 use App\Models\Pembayaran;
 use App\Models\PenawaranHarga;
@@ -24,8 +25,10 @@ use App\Models\Satuan;
 use App\Models\User;
 use App\Support\AuditLogger;
 use App\Support\DocumentNumberGenerator;
+use App\Support\PrivateFile;
 use App\Support\StatusHistoryLogger;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -36,23 +39,56 @@ class SalesService
         protected PricingService $pricingService,
     ) {}
 
+    private function deliveryAddress(array $data): ?int
+    {
+        $customer = Pelanggan::where('is_active', true)->lockForUpdate()->findOrFail($data['pelanggan_id']);
+        if ($data['metode_penyerahan'] !== 'dikirim') {
+            return null;
+        }
+
+        $saved = null;
+        if (isset($data['alamat_pelanggan_id'])) {
+            $saved = $customer->alamat()->find($data['alamat_pelanggan_id']);
+            if (! $saved) {
+                throw new RuntimeException('Alamat bukan milik pelanggan yang dipilih.');
+            }
+        }
+
+        $address = trim($data['alamat_pengiriman'] ?? '');
+        if ($address === '') {
+            return $saved?->id;
+        }
+
+        $recipient = $data['nama_penerima'] ?? $saved?->nama_penerima ?? $customer->nama;
+        $phone = $data['telepon_penerima'] ?? $saved?->no_telepon ?? $customer->no_telepon;
+        if ($saved && in_array($address, [$saved->tujuan(), $saved->alamat_lengkap], true) && $saved->nama_penerima === $recipient && $saved->no_telepon === $phone) {
+            return $saved->id;
+        }
+
+        return $customer->alamat()->firstOrCreate([
+            'alamat_lengkap' => $address,
+            'nama_penerima' => $recipient,
+            'no_telepon' => $phone,
+        ], [
+            'label_alamat' => 'Pengiriman',
+            'is_default' => false,
+        ])->id;
+    }
+
     /**
      * Membuat transaksi penjualan Ready Stock (draf atau langsung disahkan).
      */
     public function createReadyStock(array $data, bool $sahkan, User $actor): Penjualan
     {
         return DB::transaction(function () use ($data, $sahkan, $actor) {
-            $customer = \App\Models\Pelanggan::where('is_active', true)->findOrFail($data['pelanggan_id']);
-            if (isset($data['alamat_pelanggan_id']) && ! $customer->alamat()->whereKey($data['alamat_pelanggan_id'])->exists()) {
-                throw new RuntimeException('Alamat bukan milik pelanggan yang dipilih.');
-            }
+            $addressId = $this->deliveryAddress($data);
 
             $nomor = DocumentNumberGenerator::next('penjualan', 'nomor_penjualan', 'PJL');
 
             $penjualan = Penjualan::create([
                 'nomor_penjualan' => $nomor,
                 'pelanggan_id' => $data['pelanggan_id'],
-                'alamat_pelanggan_id' => $data['alamat_pelanggan_id'] ?? null,
+                'alamat_pelanggan_id' => $addressId,
                 'jenis_penjualan' => 'ready_stock',
                 'sumber_pelayanan' => $data['sumber_pelayanan'],
                 'metode_penyerahan' => $data['metode_penyerahan'],
@@ -69,7 +105,7 @@ class SalesService
 
             $subtotal = 0.0;
             foreach ($data['items'] as $row) {
-            $produk = Produk::query()->where('is_active', true)->where('jenis_produk', 'ready_stock')->findOrFail($row['produk_id']);
+                $produk = Produk::query()->where('is_active', true)->where('jenis_produk', 'ready_stock')->findOrFail($row['produk_id']);
                 $qty = (int) $row['jumlah_pcs'];
                 $hargaRule = $this->pricingService->resolveReadyStockPrice($produk->id, $qty);
                 $lineSubtotal = (float) $hargaRule->harga_satuan * $qty;
@@ -134,7 +170,7 @@ class SalesService
                 }
                 $this->stockService->allocateReadyStock($locked, $detail, $detail->jumlah_pcs, $actor);
                 $detail->update([
-                'status_pemenuhan' => 'dialokasikan']);
+                    'status_pemenuhan' => 'dialokasikan']);
             }
 
             $locked->load('alokasiStok');
@@ -198,10 +234,7 @@ class SalesService
     public function createCustomOrder(array $data, ?UploadedFile $designFile, User $actor): Penjualan
     {
         return DB::transaction(function () use ($data, $designFile, $actor) {
-            $customer = \App\Models\Pelanggan::where('is_active', true)->findOrFail($data['pelanggan_id']);
-            if (isset($data['alamat_pelanggan_id']) && ! $customer->alamat()->whereKey($data['alamat_pelanggan_id'])->exists()) {
-                throw new RuntimeException('Alamat bukan milik pelanggan yang dipilih.');
-            }
+            $addressId = $this->deliveryAddress($data);
             if (isset($data['produk_id'])) {
                 Produk::where('is_active', true)->where('jenis_produk', 'custom_template')->findOrFail($data['produk_id']);
             }
@@ -221,7 +254,7 @@ class SalesService
             $penjualan = Penjualan::create([
                 'nomor_penjualan' => DocumentNumberGenerator::next('penjualan', 'nomor_penjualan', 'PJL'),
                 'pelanggan_id' => $data['pelanggan_id'],
-                'alamat_pelanggan_id' => $data['alamat_pelanggan_id'] ?? null,
+                'alamat_pelanggan_id' => $addressId,
                 'jenis_penjualan' => 'custom',
                 'sumber_pelayanan' => $data['sumber_pelayanan'],
                 'metode_penyerahan' => $data['metode_penyerahan'],
@@ -285,7 +318,7 @@ class SalesService
             }
 
             if ($designFile) {
-                $path = \App\Support\PrivateFile::store($designFile, 'desain_custom');
+                $path = PrivateFile::store($designFile, 'desain_custom');
                 DesainCustom::create([
                     'revisi_custom_id' => $revisi->id,
                     'versi_desain' => 1,
@@ -316,7 +349,7 @@ class SalesService
             }
             $revisi->update(['status' => 'menunggu_persetujuan']);
             $nextVer = ((int) $revisi->desainCustom()->max('versi_desain')) + 1;
-            $path = \App\Support\PrivateFile::store($file, 'desain_custom');
+            $path = PrivateFile::store($file, 'desain_custom');
 
             $desain = DesainCustom::create([
                 'revisi_custom_id' => $revisi->id,
@@ -425,14 +458,14 @@ class SalesService
             $penawaran = $penjualan->penawaranHarga()->where('revisi_custom_id', $revisi->id)->latest('id')->firstOrFail();
 
             if (! $desain || $desain->id !== (int) ($data['desain_custom_id'] ?? 0) ||
-                ! \App\Support\PrivateFile::disk($desain->file_path) || ! $buktiFile ||
+                ! PrivateFile::disk($desain->file_path) || ! $buktiFile ||
                 $penawaran->id !== (int) ($data['penawaran_harga_id'] ?? 0) || $revisi->desainSah()) {
                 throw new RuntimeException('Periksa versi desain, penawaran dan bukti persetujuan. Muat ulang halaman bila versi berubah.');
             }
-            if ($penawaran->berlaku_sampai && $penawaran->berlaku_sampai->endOfDay()->lt(\Illuminate\Support\Carbon::parse($data['disetujui_pada']))) {
+            if ($penawaran->berlaku_sampai && $penawaran->berlaku_sampai->endOfDay()->lt(Carbon::parse($data['disetujui_pada']))) {
                 throw new RuntimeException('Penawaran sudah berakhir. Buat revisi penawaran baru.');
             }
-            $buktiPath = \App\Support\PrivateFile::store($buktiFile, 'persetujuan_pelanggan');
+            $buktiPath = PrivateFile::store($buktiFile, 'persetujuan_pelanggan');
 
             $persetujuan = PersetujuanPelanggan::create([
                 'penjualan_id' => $penjualan->id,
@@ -550,7 +583,7 @@ class SalesService
                 throw new RuntimeException('Pembayaran berubah. Periksa sisa nominal sebelum mencatat pembayaran berikutnya.');
             }
             $this->checkPayment($penjualan, $data['nominal'], $paid);
-            $buktiPath = $buktiFile ? \App\Support\PrivateFile::store($buktiFile, 'bukti_pembayaran') : null;
+            $buktiPath = $buktiFile ? PrivateFile::store($buktiFile, 'bukti_pembayaran') : null;
 
             $pembayaran = Pembayaran::create([
                 'nomor_pembayaran' => DocumentNumberGenerator::next('pembayaran', 'nomor_pembayaran', 'BYR'),
@@ -719,7 +752,7 @@ class SalesService
 
                 StatusHistoryLogger::record($penjualan, $penjualan->nomor_penjualan, StatusPenjualan::MENUNGGU_PEMBATALAN->value, StatusPenjualan::DIBATALKAN->value, 'Pembatalan disetujui Kepala Gudang dan alokasi stok dilepaskan.', $actor);
             } else {
-                $previous = $penjualan->riwayatStatus()->where('status_ke',StatusPenjualan::MENUNGGU_PEMBATALAN->value)->latest('id')->value('status_dari');
+                $previous = $penjualan->riwayatStatus()->where('status_ke', StatusPenjualan::MENUNGGU_PEMBATALAN->value)->latest('id')->value('status_dari');
                 $penjualan->update(['status' => StatusPenjualan::from($previous)]);
                 $locked->update([
                     'status' => 'ditolak',
@@ -779,7 +812,7 @@ class SalesService
                 throw new RuntimeException('Penerimaan pelanggan sudah tercatat sebelumnya.');
             }
 
-            $buktiPath = $buktiFile ? \App\Support\PrivateFile::store($buktiFile, 'bukti_penerimaan') : null;
+            $buktiPath = $buktiFile ? PrivateFile::store($buktiFile, 'bukti_penerimaan') : null;
 
             $locked->update([
                 'status' => 'diterima_pelanggan',
@@ -798,6 +831,7 @@ class SalesService
             return $locked;
         });
     }
+
     private function checkPayment(Penjualan $sale, string|float $amount, string|float $paid): void
     {
         if (in_array($sale->status, [StatusPenjualan::DIBATALKAN, StatusPenjualan::MENUNGGU_PEMBATALAN], true) ||
@@ -813,20 +847,21 @@ class SalesService
             ! in_array($sale->status, [StatusPenjualan::DRAF, StatusPenjualan::MENUNGGU_PERSETUJUAN_PELANGGAN], true)) {
             throw new RuntimeException('Perubahan desain hanya tersedia untuk pesanan Custom sebelum pengesahan.');
         }
+
         return $sale;
     }
 
     private function issueOffer(Penjualan $penjualan, RevisiCustom $revisi, User $actor): void
     {
-            PenawaranHarga::create([
-                'nomor_penawaran' => DocumentNumberGenerator::next('penawaran_harga', 'nomor_penawaran', 'PNW'),
-                'penjualan_id' => $penjualan->id,
-                'revisi_custom_id' => $revisi->id,
-                'tanggal_penawaran' => now()->toDateString(),
-                'berlaku_sampai' => now()->addDays(7)->toDateString(),
-                'total_penawaran' => $revisi->harga_kesepakatan_total,
-                'status' => 'dikirim',
-                'dibuat_oleh' => $actor->id,
-            ]);
+        PenawaranHarga::create([
+            'nomor_penawaran' => DocumentNumberGenerator::next('penawaran_harga', 'nomor_penawaran', 'PNW'),
+            'penjualan_id' => $penjualan->id,
+            'revisi_custom_id' => $revisi->id,
+            'tanggal_penawaran' => now()->toDateString(),
+            'berlaku_sampai' => now()->addDays(7)->toDateString(),
+            'total_penawaran' => $revisi->harga_kesepakatan_total,
+            'status' => 'dikirim',
+            'dibuat_oleh' => $actor->id,
+        ]);
     }
 }

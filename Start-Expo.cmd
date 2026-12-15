@@ -31,6 +31,8 @@ if not exist "%DB_DATABASE%" (
     if errorlevel 1 exit /b 1
     php artisan migrate --seed --no-interaction
     if errorlevel 1 exit /b 1
+    php artisan db:seed --class=OrderDemoSeeder --no-interaction
+    if errorlevel 1 exit /b 1
 )
 echo Buka %APP_URL%/login di browser. Gunakan Ctrl+C untuk menghentikan server.
 php -r "exit(@fsockopen('127.0.0.1', 8185) ? 0 : 1);"

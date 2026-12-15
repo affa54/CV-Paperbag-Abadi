@@ -28,6 +28,18 @@ class AlamatPelanggan extends Model
         ];
     }
 
+    public function tujuan(): string
+    {
+        $address = $this->alamat_lengkap;
+        foreach ([$this->kota, $this->kode_pos] as $part) {
+            if ($part && ! str_contains(mb_strtolower($address), mb_strtolower($part))) {
+                $address .= ', '.$part;
+            }
+        }
+
+        return $address;
+    }
+
     public function pelanggan(): BelongsTo
     {
         return $this->belongsTo(Pelanggan::class, 'pelanggan_id');
