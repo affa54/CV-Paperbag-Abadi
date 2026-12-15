@@ -13,6 +13,23 @@
             <x-ui.button type="submit">Terapkan</x-ui.button>
             <x-ui.button variant="secondary" :href="route('qc.index')">Reset</x-ui.button>
         </form>
+        <div class="grid gap-3 sm:hidden">
+            @forelse($antrean as $item)
+                @php($checked = $item->pemeriksaanQc->sum('qty_diperiksa'))
+                <a href="{{ route('qc.show',$item) }}" class="block rounded-xl border border-[#E5E7EB] bg-white p-4">
+                    <div class="flex items-start justify-between gap-3">
+                        <div><p class="font-semibold text-[#253047]">{{ $item->spkTahap->nama_tahap_snapshot }}</p><p class="mt-1 text-xs text-slate-600">{{ ucfirst($item->jenis_pengajuan) }} · {{ $item->spkProduksi->nama_produk_snapshot }}</p></div>
+                        <x-ui.badge :variant="$item->status->badgeVariant()">{{ $item->status->label() }}</x-ui.badge>
+                    </div>
+                    <p class="mt-3 text-sm font-semibold">Sisa {{ $item->qty_diajukan - $checked }} pcs dari {{ $item->qty_diajukan }}</p>
+                    <p class="mt-1 text-xs text-slate-600">{{ $item->pengaju->name }} · {{ $item->waktu_pengajuan->format('d/m/Y H:i') }}</p>
+                    <details class="mt-2 text-xs text-slate-500" x-on:click.stop><summary class="w-fit cursor-pointer">Nomor dokumen</summary><p class="mt-1">{{ $item->nomor_pengajuan_qc }} · SPK {{ $item->spkProduksi->nomor_spk }}</p></details>
+                </a>
+            @empty
+                <x-ui.empty-state icon="check-circle" title="Antrean QC kosong" description="Pengajuan yang sesuai filter akan muncul di sini." />
+            @endforelse
+        </div>
+        <div class="hidden sm:block">
         <x-ui.table :headers="['Tahap dan pengajuan', 'Operator dan waktu', 'Progres pemeriksaan', 'Status']">
             @forelse($antrean as $item)
                 @php($checked = $item->pemeriksaanQc->sum('qty_diperiksa'))
@@ -34,6 +51,7 @@
                 <tr><td colspan="4" class="p-4">Tidak ada pengajuan yang sesuai filter.</td></tr>
             @endforelse
         </x-ui.table>
+        </div>
     </x-ui.card>
 
     <div>{{ $antrean->links() }}</div>

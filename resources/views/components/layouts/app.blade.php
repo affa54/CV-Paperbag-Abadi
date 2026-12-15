@@ -235,7 +235,8 @@
                             <div class="px-4 py-3 border-b border-[#E5E7EB] bg-[#F6F7FB]">
                                 <p class="text-sm font-semibold text-[#253047]">{{ $user?->name }}</p>
                                 <p class="text-xs text-[#6B7280]">{{ $user?->email }}</p>
-                                <p class="mt-1 text-[11px] font-medium text-[#333E5B]">{{ $user?->role?->nama }} • {{ $user?->kode_pegawai }}</p>
+                                <p class="mt-1 text-[11px] font-medium text-[#333E5B]">{{ $user?->role?->nama }}</p>
+                                <details class="mt-1 text-[11px] text-slate-500"><summary class="w-fit cursor-pointer">Detail akun</summary><span class="mt-1 block">{{ $user?->email }} · {{ $user?->kode_pegawai }}</span></details>
                             </div>
                             <div class="p-2">
                                 <form method="POST" action="{{ route('logout') }}">

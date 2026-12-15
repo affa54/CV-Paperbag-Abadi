@@ -30,12 +30,14 @@
             </form>
         </div>
 
-        <x-ui.table :headers="['Kode', 'Nama Pelanggan', 'Tipe', 'Telepon / WA', 'Alamat Utama', 'Transaksi', 'Status', 'Tindakan']">
+        <x-ui.table :headers="['Pelanggan', 'Tipe', 'Telepon / WA', 'Alamat Utama', 'Transaksi', 'Status', 'Tindakan']">
             @forelse($pelanggan as $item)
                 @php $defaultAlamat = $item->alamat->firstWhere('is_default', true) ?? $item->alamat->first(); @endphp
                 <tr>
-                    <td class="px-4 py-3 font-medium text-[#253047]">{{ $item->kode_pelanggan }}</td>
-                    <td class="px-4 py-3 font-medium text-[#253047]">{{ $item->nama }}</td>
+                    <td class="px-4 py-3 font-medium text-[#253047]">
+                        {{ $item->nama }}
+                        <details class="mt-1 text-xs font-normal text-slate-500"><summary class="w-fit cursor-pointer">Kode pelanggan</summary><span class="mt-1 block font-mono">{{ $item->kode_pelanggan }}</span></details>
+                    </td>
                     <td class="px-4 py-3 capitalize">{{ $item->tipe_pelanggan }}</td>
                     <td class="px-4 py-3">
                         <p>{{ $item->no_telepon }}</p>
@@ -60,7 +62,7 @@
                 </tr>
             @empty
                 <tr>
-                    <td colspan="8">
+                    <td colspan="7">
                         <x-ui.empty-state icon="users" title="Belum ada data pelanggan" description="Tambahkan pelanggan baru atau ubah kata kunci pencarian." />
                     </td>
                 </tr>

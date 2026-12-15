@@ -35,7 +35,10 @@
             <x-ui.card>
                 <div class="flex items-start justify-between gap-2 mb-2">
                     <div>
-                        <span class="text-xs font-bold text-[#333E5B]">{{ $spk->nomor_spk }}</span>
+                        <details class="text-xs text-slate-500">
+                            <summary class="w-fit cursor-pointer">Detail SPK</summary>
+                            <span class="mt-1 block font-mono">{{ $spk->nomor_spk }}</span>
+                        </details>
                         <span class="ml-1.5 text-[11px] font-semibold px-2 py-0.5 rounded bg-[#F6F7FB] border border-[#E5E7EB]">
                             {{ strtoupper($spk->jenis_spk) }}
                         </span>
@@ -47,10 +50,15 @@
                 <p class="text-xs text-[#6B7280] mt-0.5">
                     {{ $spk->permintaanProduksi ? 'Pelanggan: '.$spk->permintaanProduksi->detailPenjualan?->penjualan?->pelanggan?->nama : 'Stok Gudang (RESTOCK)' }}
                 </p>
-                <p class="mt-2 text-xs">
-                    {{ ucfirst($spk->prioritas) }} · {{ $spk->bomAktif ? 'Bahan untuk '.$spk->kapasitasBahan().' tas' : 'Bahan belum ditetapkan' }}
-                    · {{ $spk->tahapan->flatMap->penugasanOperator->pluck('operator.name')->unique()->join(', ') ?: 'Belum ditugaskan' }}
-                </p>
+                <div class="mt-3 grid grid-cols-2 gap-2">
+                    <div class="rounded-lg bg-[#F6F7FB] p-3"><span class="block text-xs text-slate-600">Prioritas</span><strong class="text-sm">{{ ucfirst($spk->prioritas) }}</strong></div>
+                    <div class="rounded-lg bg-[#F6F7FB] p-3"><span class="block text-xs text-slate-600">Bahan tersedia</span><strong class="text-sm">{{ $spk->bomAktif ? number_format($spk->kapasitasBahan()).' tas' : 'Belum ditetapkan' }}</strong></div>
+                </div>
+                <details class="mt-2 text-xs text-slate-600">
+                    <summary class="w-fit cursor-pointer font-semibold">Tim dan tahapan</summary>
+                    <p class="mt-2">{{ $spk->tahapan->flatMap->penugasanOperator->pluck('operator.name')->unique()->join(', ') ?: 'Belum ditugaskan' }}</p>
+                    <p class="mt-1">{{ $spk->tahapan->pluck('nama_tahap_snapshot')->join(' · ') }}</p>
+                </details>
                 @if(!in_array($spk->status->value,['ditutup','diserahkan']) && $spk->tanggal_target_selesai?->lte(today()->addDays(2)))
                     <strong class="text-xs text-amber-900">{{ $spk->tanggal_target_selesai->lt(today()) ? 'Melewati tenggat' : 'Mendekati tenggat' }}</strong>
                 @endif

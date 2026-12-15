@@ -25,12 +25,11 @@
             </form>
         </div>
 
-        <x-ui.table :headers="['Kode', 'Nama Bahan', 'Kategori', 'Lokasi Default', 'Stok Tersedia', 'Minimum', 'Lead Time', 'Status', 'Tindakan']">
+        <x-ui.table :headers="['Bahan', 'Kategori', 'Lokasi Default', 'Stok Tersedia', 'Minimum', 'Lead Time', 'Status', 'Tindakan']">
             @forelse($bahanList as $bahan)
                 @php $menipis = (float) $bahan->stok_tersedia_live < (float) $bahan->stok_minimum; @endphp
                 <tr>
-                    <td class="px-4 py-3 font-medium text-[#253047]">{{ $bahan->kode_bahan }}</td>
-                    <td class="px-4 py-3 font-medium text-[#253047]">{{ $bahan->nama }}<p class="text-xs text-slate-600">{{ $bahan->supplier->firstWhere('pivot.is_utama', true)?->nama ?? 'Pemasok utama belum dipilih' }}</p></td>
+                    <td class="px-4 py-3 font-medium text-[#253047]">{{ $bahan->nama }}<p class="text-xs text-slate-600">{{ $bahan->supplier->firstWhere('pivot.is_utama', true)?->nama ?? 'Pemasok utama belum dipilih' }}</p><details class="mt-1 text-xs font-normal text-slate-500"><summary class="w-fit cursor-pointer">Kode bahan</summary><span class="mt-1 block font-mono">{{ $bahan->kode_bahan }}</span></details></td>
                     <td class="px-4 py-3 capitalize">{{ $bahan->kategori }}</td>
                     <td class="px-4 py-3 text-xs text-[#6B7280]">{{ $bahan->lokasiDefault?->nama ?? '-' }}</td>
                     <td class="px-4 py-3 font-semibold {{ $menipis ? 'text-[#DC2626]' : 'text-[#253047]' }}">
@@ -51,7 +50,7 @@
                 </tr>
             @empty
                 <tr>
-                    <td colspan="9">
+                    <td colspan="8">
                         <x-ui.empty-state icon="boxes" title="Belum ada data bahan baku" description="Tambahkan master bahan baku terlebih dahulu." />
                     </td>
                 </tr>
