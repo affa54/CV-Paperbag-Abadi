@@ -1,0 +1,119 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\StatusPenjualan;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
+
+class Penjualan extends Model
+{
+    protected $table = 'penjualan';
+
+    protected $fillable = [
+        'nomor_penjualan',
+        'pelanggan_id',
+        'alamat_pelanggan_id',
+        'jenis_penjualan',
+        'sumber_pelayanan',
+        'metode_penyerahan',
+        'tanggal_transaksi',
+        'jadwal_pengiriman',
+        'status',
+        'subtotal',
+        'biaya_tambahan',
+        'diskon',
+        'total_harga',
+        'catatan',
+        'dibuat_oleh',
+        'disahkan_oleh',
+        'disahkan_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'tanggal_transaksi' => 'date',
+            'jadwal_pengiriman' => 'date',
+            'status' => StatusPenjualan::class,
+            'subtotal' => 'decimal:2',
+            'biaya_tambahan' => 'decimal:2',
+            'diskon' => 'decimal:2',
+            'total_harga' => 'decimal:2',
+            'disahkan_at' => 'datetime',
+        ];
+    }
+
+    public function pelanggan(): BelongsTo
+    {
+        return $this->belongsTo(Pelanggan::class, 'pelanggan_id');
+    }
+
+    public function alamatPelanggan(): BelongsTo
+    {
+        return $this->belongsTo(AlamatPelanggan::class, 'alamat_pelanggan_id');
+    }
+
+    public function pembuat(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'dibuat_oleh');
+    }
+
+    public function pengesah(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'disahkan_oleh');
+    }
+
+    public function detailPenjualan(): HasMany
+    {
+        return $this->hasMany(DetailPenjualan::class, 'penjualan_id');
+    }
+
+    public function penawaranHarga(): HasMany
+    {
+        return $this->hasMany(PenawaranHarga::class, 'penjualan_id');
+    }
+
+    public function persetujuanPelanggan(): HasMany
+    {
+        return $this->hasMany(PersetujuanPelanggan::class, 'penjualan_id');
+    }
+
+    public function pembayaran(): HasMany
+    {
+        return $this->hasMany(Pembayaran::class, 'penjualan_id');
+    }
+
+    public function pembatalan(): HasOne
+    {
+        return $this->hasOne(PembatalanPenjualan::class, 'penjualan_id');
+    }
+
+    public function alokasiStok(): HasMany
+    {
+        return $this->hasMany(AlokasiStok::class, 'penjualan_id');
+    }
+
+    public function penyiapanBarang(): HasMany
+    {
+        return $this->hasMany(PenyiapanBarang::class, 'penjualan_id');
+    }
+
+    public function pengeluaranBarang(): HasMany
+    {
+        return $this->hasMany(PengeluaranBarang::class, 'penjualan_id');
+    }
+
+    public function pengiriman(): HasMany
+    {
+        return $this->hasMany(Pengiriman::class, 'penjualan_id');
+    }
+
+    public function riwayatStatus(): MorphMany
+    {
+        return $this->morphMany(RiwayatStatus::class, 'document');
+    }
+}
