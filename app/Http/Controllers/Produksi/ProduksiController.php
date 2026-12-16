@@ -156,6 +156,7 @@ class ProduksiController extends Controller
             'penutup',
             'tahapan.penugasanOperator.operator',
             'tahapan.pengajuanQc.pemeriksaanQc.rework',
+            'tahapan.pengajuanQc.pemeriksaanQc.rusakPermanen',
             'tahapan.alokasiMesin.mesin', 'tahapan.progresProduksi',
             'bomAktif.detailBom.bahanBaku.satuan',
             'permintaanBahan.detailPermintaan.bahanBaku.satuan',
@@ -327,10 +328,17 @@ class ProduksiController extends Controller
 
         $penugasan = PenugasanOperator::query()
             ->with([
+                'spkTahap.spkProduksi.produk',
+                'spkTahap.spkProduksi.permintaanProduksi.revisiCustom.desainCustom',
+                'spkTahap.spkProduksi.tahapan.pengajuanQc.pemeriksaanQc.rework',
+                'spkTahap.spkProduksi.tahapan.pengajuanQc.pemeriksaanQc.rusakPermanen',
+                'spkTahap.spkProduksi.hasilProduksi',
+                'spkTahap.spkProduksi.serahTerimaProduksi',
                 'spkTahap.spkProduksi.bomAktif.detailBom', 'spkTahap.spkProduksi.permintaanBahan.detailPermintaan',
                 'spkTahap.spkProduksi.pengembalianBahan.detailPengembalian', 'spkTahap.spkProduksi.tahapan.progresProduksi',
-                'spkTahap.spkProduksi.permintaanBahan.penyerahanBahan.detailPenyerahan.persediaan.itemPersediaan.bahanBaku',
-                'spkTahap.pengajuanQc.batchProduksi', 'spkTahap.pengajuanQc.pemeriksaanQc',
+                'spkTahap.spkProduksi.permintaanBahan.penyerahanBahan.detailPenyerahan.persediaan.itemPersediaan.bahanBaku.satuan',
+                'spkTahap.pengajuanQc.batchProduksi', 'spkTahap.pengajuanQc.pemeriksaanQc.rework',
+                'spkTahap.pengajuanQc.pemeriksaanQc.rusakPermanen',
                 'spkTahap.progresProduksi' => fn ($q) => $q->where('operator_id', $userId)->latest(),
                 'spkTahap.spkProduksi.permintaanBahan.penyerahanBahan.detailPenyerahan.pengembalian',
             ])

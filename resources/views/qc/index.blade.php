@@ -4,6 +4,36 @@
     pageDescription="Pengajuan yang belum selesai tampil lebih dahulu. Pilih nomor untuk memeriksa hasil dan riwayat."
     :breadcrumbs="[['label' => 'Antrean QC']]"
 >
+    @php
+        $diperiksa = (int) ($qcSummary['total_diperiksa'] ?? 0);
+        $lolos = (int) ($qcSummary['total_lolos'] ?? 0);
+        $gagal = (int) ($qcSummary['total_gagal'] ?? 0);
+        $passRate = $diperiksa > 0 ? number_format(($lolos / $diperiksa) * 100, 1, ',', '.') : '0,0';
+    @endphp
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <x-ui.card>
+            <p class="text-xs font-medium text-[#6B7280]">Menunggu QC</p>
+            <p class="text-2xl font-bold text-[#253047] mt-1">{{ number_format($qcSummary['menunggu'] ?? 0) }}</p>
+            <p class="text-xs text-[#6B7280] mt-1">Antrean baru dari operator</p>
+        </x-ui.card>
+        <x-ui.card>
+            <p class="text-xs font-medium text-[#6B7280]">Diperiksa Sebagian</p>
+            <p class="text-2xl font-bold text-[#333E5B] mt-1">{{ number_format($qcSummary['sebagian'] ?? 0) }}</p>
+            <p class="text-xs text-[#6B7280] mt-1">Sisa pengajuan masih di antrean</p>
+        </x-ui.card>
+        <x-ui.card>
+            <p class="text-xs font-medium text-[#6B7280]">Selesai Diperiksa</p>
+            <p class="text-2xl font-bold text-[#16A34A] mt-1">{{ number_format($qcSummary['selesai'] ?? 0) }}</p>
+            <p class="text-xs text-[#6B7280] mt-1">Total riwayat antrean tuntas</p>
+        </x-ui.card>
+        <x-ui.card>
+            <p class="text-xs font-medium text-[#6B7280]">Tingkat Lolos QC</p>
+            <p class="text-2xl font-bold text-[#253047] mt-1">{{ $passRate }}%</p>
+            <p class="text-xs text-[#6B7280] mt-1">{{ number_format($lolos) }} lolos · {{ number_format($gagal) }} gagal</p>
+        </x-ui.card>
+    </div>
+
     <x-ui.card>
         <form method="GET" class="flex flex-wrap gap-3 items-end mb-4">
             <x-ui.input label="Nomor SPK" name="spk" :value="request('spk')" />

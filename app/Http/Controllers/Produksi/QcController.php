@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Produksi;
 
 use App\Enums\RoleCode;
+use App\Enums\StatusQc;
 use App\Http\Controllers\Controller;
 use App\Models\KategoriCacat;
 use App\Models\PemeriksaanQc;
@@ -29,7 +30,16 @@ class QcController extends Controller
             ->orderBy('waktu_pengajuan')
             ->paginate(12)->withQueryString();
 
-        return view('qc.index', compact('antrean'));
+        $qcSummary = [
+            'menunggu' => PengajuanQc::query()->where('status', StatusQc::MENUNGGU_QC->value)->count(),
+            'sebagian' => PengajuanQc::query()->where('status', StatusQc::SEDANG_DIPERIKSA->value)->count(),
+            'selesai' => PengajuanQc::query()->where('status', StatusQc::SELESAI->value)->count(),
+            'total_diperiksa' => (int) PemeriksaanQc::query()->sum('qty_diperiksa'),
+            'total_lolos' => (int) PemeriksaanQc::query()->sum('qty_lolos'),
+            'total_gagal' => (int) PemeriksaanQc::query()->sum('qty_gagal'),
+        ];
+
+        return view('qc.index', compact('antrean', 'qcSummary'));
     }
 
     public function show(PengajuanQc $pengajuan): View
@@ -89,11 +99,32 @@ class QcController extends Controller
             ->paginate(12);
 
         $pemeriksaanGagal = PemeriksaanQc::query()
-            ->with(['pengajuanQc.spkProduksi', 'pengajuanQc.spkTahap'])
+            ->with(['pengajuanQc.spkProduksi', 'pengajuanQc.spkTahap', 'rework', 'rusakPermanen'])
             ->where('qty_gagal', '>', 0)
             ->latest()
-            ->limit(20)
-            ->get();
+            ->limit(50)
+            ->get()
+            ->map(function (PemeriksaanQc $pemeriksaan) {
+                $work = $pemeriksaan->rework->first();
+                if (! $work || ! in_array($work->status, ['menunggu_perbaikan', 'sedang_diperbaiki'], true)) {
+                    return null;
+                }
+                if ($pemeriksaan->rusakPermanen->where('status', 'menunggu_keputusan')->isNotEmpty()) {
+                    return null;
+                }
+
+                $disetujuiRusak = (int) $pemeriksaan->rusakPermanen->where('status', 'disetujui')->sum('qty_rusak');
+                $sisa = $work->qty_gagal_awal - $work->qty_diperbaiki - $disetujuiRusak;
+                if ($sisa <= 0) {
+                    return null;
+                }
+
+                $pemeriksaan->setAttribute('sisa_gagal_tersedia', $sisa);
+
+                return $pemeriksaan;
+            })
+            ->filter()
+            ->values();
 
         $kategoriCacat = KategoriCacat::query()->where('is_active', true)->orderBy('nama')->get();
 

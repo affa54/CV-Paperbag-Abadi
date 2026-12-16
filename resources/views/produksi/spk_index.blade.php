@@ -24,6 +24,9 @@
                 <x-ui.select label="Status" name="status" placeholder="Semua Status" :selected="$status" :options="collect(\App\Enums\StatusSpk::cases())->mapWithKeys(fn($s) => [$s->value => $s->label()])->toArray()" />
             </div>
             <x-ui.button type="submit" variant="secondary" icon="search">Filter</x-ui.button>
+            @if(request()->filled('q') || request()->filled('target') || request()->filled('prioritas') || request()->filled('jenis') || request()->filled('status'))
+                <x-ui.button :href="route('produksi.spk.index')" variant="secondary" icon="rotate-ccw">Reset</x-ui.button>
+            @endif
         </form>
     </x-ui.card>
 
@@ -63,12 +66,17 @@
                     <strong class="text-xs text-amber-900">{{ $spk->tanggal_target_selesai->lt(today()) ? 'Melewati tenggat' : 'Mendekati tenggat' }}</strong>
                 @endif
                 <div class="mt-4 space-y-1.5">
-                    <div class="flex justify-between text-xs">
+                    <div class="flex justify-between gap-2 text-xs">
                         <span class="text-[#6B7280]">Progres Hasil Baik</span>
-                        <span class="font-semibold">{{ number_format($spk->jumlah_selesai_baik) }} / {{ number_format($spk->jumlah_target) }} pcs</span>
+                        <span class="font-semibold">
+                            {{ number_format($spk->jumlah_selesai_baik) }} / {{ number_format($spk->jumlah_target) }} pcs
+                            @if($spk->jumlah_rusak_permanen > 0)
+                                <span class="text-red-700">· {{ number_format($spk->jumlah_rusak_permanen) }} rusak</span>
+                            @endif
+                        </span>
                     </div>
-                    <div class="w-full h-2 rounded-full bg-[#F6F7FB] overflow-hidden border border-[#E5E7EB]">
-                        <div class="h-full bg-[#333E5B]" style="width: {{ $persen }}%"></div>
+                    <div class="quantity-track">
+                        <span style="width: {{ $persen }}%"></span>
                     </div>
                 </div>
 

@@ -50,25 +50,35 @@
 
     @can('perform-qc')
         <x-ui.modal name="modal-ajukan-rusak" title="Ajukan Produk Rusak Permanen" maxWidth="lg">
-            <form method="POST" action="{{ route('qc.rusak-permanen.store') }}" enctype="multipart/form-data" class="space-y-4">
-                @csrf
-                <x-ui.select
-                    label="Referensi Pemeriksaan QC Gagal"
-                    name="pemeriksaan_qc_id"
-                    :options="$pemeriksaanGagal->mapWithKeys(fn($p) => [$p->id => $p->nomor_pemeriksaan_qc.' — '.$p->pengajuanQc?->spkProduksi?->nomor_spk.' (Gagal: '.$p->qty_gagal.' pcs)'])->toArray()"
-                    required
-                />
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <x-ui.select label="Kategori Cacat" name="kategori_cacat_id" :options="$kategoriCacat->pluck('nama', 'id')->toArray()" required />
-                    <x-ui.input label="Jumlah Rusak Permanen" name="qty_rusak" type="number" suffix="pcs" required />
+            @if($pemeriksaanGagal->isEmpty())
+                <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                    <p class="font-semibold">Belum ada pemeriksaan gagal dengan rework aktif yang dapat diajukan rusak permanen.</p>
+                    <p>Catatan: jika operator baru mengirim unit perbaikan ke antrean <strong>QC Ulang</strong>, selesaikan pemeriksaan QC Ulang di menu <strong>Antrean Pemeriksaan</strong> terlebih dahulu sebelum mengajukan sisa unit yang gagal permanen.</p>
                 </div>
-                <x-ui.input label="Alasan Tidak Dapat Diperbaiki" name="alasan" required />
-                <x-ui.input label="Bukti Foto (Opsional)" name="bukti_foto" type="file" accept="image/*" />
-                <div class="flex justify-end gap-2">
-                    <x-ui.button variant="secondary" x-on:click="$dispatch('close-modal', 'modal-ajukan-rusak')">Batal</x-ui.button>
-                    <x-ui.button type="submit" variant="danger">Kirim Pengajuan</x-ui.button>
+                <div class="flex justify-end mt-4">
+                    <x-ui.button variant="secondary" x-on:click="$dispatch('close-modal', 'modal-ajukan-rusak')">Tutup</x-ui.button>
                 </div>
-            </form>
+            @else
+                <form method="POST" action="{{ route('qc.rusak-permanen.store') }}" enctype="multipart/form-data" class="space-y-4">
+                    @csrf
+                    <x-ui.select
+                        label="Referensi Pemeriksaan QC Gagal (Rework Aktif)"
+                        name="pemeriksaan_qc_id"
+                        :options="$pemeriksaanGagal->mapWithKeys(fn($p) => [$p->id => $p->nomor_pemeriksaan_qc.' — '.$p->pengajuanQc?->spkProduksi?->nomor_spk.' · '.$p->pengajuanQc?->spkTahap?->nama_tahap_snapshot.' (Sisa bisa diajukan: '.($p->sisa_gagal_tersedia ?? $p->qty_gagal).' pcs)'])->toArray()"
+                        required
+                    />
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <x-ui.select label="Kategori Cacat" name="kategori_cacat_id" :options="$kategoriCacat->pluck('nama', 'id')->toArray()" required />
+                        <x-ui.input label="Jumlah Rusak Permanen" name="qty_rusak" type="number" min="1" suffix="pcs" required />
+                    </div>
+                    <x-ui.input label="Alasan Tidak Dapat Diperbaiki" name="alasan" required />
+                    <x-ui.input label="Bukti Foto (Opsional)" name="bukti_foto" type="file" accept="image/*" />
+                    <div class="flex justify-end gap-2">
+                        <x-ui.button variant="secondary" x-on:click="$dispatch('close-modal', 'modal-ajukan-rusak')">Batal</x-ui.button>
+                        <x-ui.button type="submit" variant="danger">Kirim Pengajuan</x-ui.button>
+                    </div>
+                </form>
+            @endif
         </x-ui.modal>
     @endcan
 </x-layouts.app>

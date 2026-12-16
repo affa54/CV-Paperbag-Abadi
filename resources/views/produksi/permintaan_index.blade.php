@@ -50,17 +50,26 @@
                                 <x-ui.button type="submit" name="decision" value="ditolak" variant="secondary">Tolak revisi</x-ui.button>
                             </form>
                         @else
-                        <form method="POST" action="{{ route('produksi.permintaan.validate', $req) }}">
-                            @csrf
-                            <input type="hidden" name="decision" value="disetujui">
-                            <x-ui.button type="submit" size="sm" variant="primary" icon="check">1. Setujui Kebutuhan</x-ui.button>
-                        </form>
-                        <form method="POST" action="{{ route('produksi.permintaan.validate', $req) }}">
-                            @csrf
-                            <x-ui.input label="Alasan pengembalian atau penolakan" name="catatan_validasi" required />
-                            <x-ui.button type="submit" name="decision" value="dikembalikan" size="sm" variant="secondary">Kembalikan ke Penjualan</x-ui.button>
-                            <x-ui.button type="submit" name="decision" value="ditolak" size="sm" variant="danger">Tolak kebutuhan</x-ui.button>
-                        </form>
+                        <div class="w-full space-y-3">
+                            <form method="POST" action="{{ route('produksi.permintaan.validate', $req) }}">
+                                @csrf
+                                <input type="hidden" name="decision" value="disetujui">
+                                <x-ui.button type="submit" size="sm" variant="primary" icon="check">1. Setujui Kebutuhan</x-ui.button>
+                            </form>
+                            <details class="rounded-xl border border-[#E5E7EB] bg-[#F6F7FB] p-3 text-xs">
+                                <summary class="cursor-pointer font-semibold text-[#6B7280] hover:text-[#253047]">
+                                    Opsi lain: Kembalikan atau tolak permintaan
+                                </summary>
+                                <form method="POST" action="{{ route('produksi.permintaan.validate', $req) }}" class="mt-3 space-y-2.5">
+                                    @csrf
+                                    <x-ui.input label="Alasan pengembalian atau penolakan" name="catatan_validasi" required />
+                                    <div class="flex flex-wrap gap-2">
+                                        <x-ui.button type="submit" name="decision" value="dikembalikan" size="sm" variant="secondary">Kembalikan ke Penjualan</x-ui.button>
+                                        <x-ui.button type="submit" name="decision" value="ditolak" size="sm" variant="danger">Tolak kebutuhan</x-ui.button>
+                                    </div>
+                                </form>
+                            </details>
+                        </div>
                         @endif
                     @elseif($req->status === 'disetujui' && ! $req->spkProduksi && auth()->user()->can('manage-spk'))
                         <x-ui.button size="sm" variant="accent" icon="clipboard-list" x-data="" x-on:click="$dispatch('open-modal', 'modal-terbit-spk-{{ $req->id }}')">

@@ -19,24 +19,33 @@
         @endif
 
         @if(auth()->user()->can('manage-spk') && $spk->status === \App\Enums\StatusSpk::DISERAHKAN)
-            <form method="POST" action="{{ route('produksi.spk.close', $spk) }}" onsubmit="return confirm('Tutup SPK ini sekarang?');">
-                @csrf
-                @if($spk->jumlah_selesai_baik < $spk->jumlah_target)
-                    <x-ui.input label="Alasan dan keputusan kekurangan" name="catatan_penutupan" required />
-                @endif
-                <x-ui.button type="submit" variant="primary" icon="lock">Tutup SPK</x-ui.button>
-            </form>
+            <x-ui.button type="button" variant="primary" icon="lock" x-data="" x-on:click="$dispatch('open-modal', 'modal-tutup-spk')">
+                Tutup SPK
+            </x-ui.button>
         @endif
     </x-slot:primaryAction>
 
     @php
         $hasBom = $spk->bomAktif !== null;
         $hasOperator = $spk->tahapan->contains(fn($t) => $t->penugasanOperator->isNotEmpty());
+        $hasAnyProgressOrQc = $spk->tahapan->contains(fn($t) => $t->progresProduksi->isNotEmpty() || $t->pengajuanQc->isNotEmpty());
         $waitingWarehouse = $spk->serahTerimaProduksi->contains('status', 'menunggu_gudang');
         $currentUser = auth()->user();
         $praPackingTahap = $spk->tahapan->firstWhere('titik_qc_kode', 'qc_pra_packing');
         $sisaHasilSiapSerah = (int) $spk->hasilProduksi->sum(fn ($h) => max(0, $h->qty_hasil_baik - $h->qty_sudah_diserahkan));
         $spkTerbuka = ! in_array($spk->status, [\App\Enums\StatusSpk::DISERAHKAN, \App\Enums\StatusSpk::DITUTUP], true);
+
+        $allPengajuanQc = $spk->tahapan->flatMap->pengajuanQc;
+        $allPemeriksaanQc = $allPengajuanQc->flatMap->pemeriksaanQc;
+        $openQcCount = $allPengajuanQc->where('status', '!=', \App\Enums\StatusQc::SELESAI)->count();
+        $openReworkCount = $allPemeriksaanQc->flatMap->rework->whereNotIn('status', ['selesai_lolos', 'rusak_permanen', 'diteruskan'])->count();
+        $pendingRusakCount = $allPemeriksaanQc->flatMap->rusakPermanen->where('status', 'menunggu_keputusan')->count();
+        $handoverBlockers = array_filter([
+            $openQcCount > 0 ? "{$openQcCount} antrean QC belum selesai" : null,
+            $openReworkCount > 0 ? "{$openReworkCount} rework terbuka" : null,
+            $pendingRusakCount > 0 ? "{$pendingRusakCount} usulan rusak permanen menunggu" : null,
+        ]);
+
         $bolehSerahTerima = $spkTerbuka && $sisaHasilSiapSerah > 0 && (
             $currentUser->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI)
             || ($currentUser->hasRole(\App\Enums\RoleCode::OPERATOR_PRODUKSI) && $praPackingTahap && $praPackingTahap->penugasanOperator->contains('operator_id', $currentUser->id))
@@ -51,12 +60,82 @@
             $currentUser->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI)
             || ($currentUser->hasRole(\App\Enums\RoleCode::OPERATOR_PRODUKSI) && $spk->ditugaskanKe($currentUser))
         );
-    $initialTab = match (true) {
+        $initialTab = match (true) {
             $bolehSerahTerima || $waitingWarehouse || ! $spkTerbuka => 'gudang',
             ! $hasBom && ! $hasOperator && $currentUser->can('manage-spk') => 'bom',
             default => 'tahapan',
         };
+
+        $kapasitasBahan = $spk->kapasitasBahan();
+        $spkStep = match (true) {
+            $spk->status === \App\Enums\StatusSpk::DITUTUP => 6,
+            $spk->status === \App\Enums\StatusSpk::DISERAHKAN => 5,
+            ($bolehSerahTerima && empty($handoverBlockers)) || $waitingWarehouse => 4,
+            $spk->status === \App\Enums\StatusSpk::DRAF => 1,
+            ! $hasOperator => 2,
+            ! $hasBom && ! $hasAnyProgressOrQc => 1,
+            default => 3,
+        };
+
+        [$spkHintTitle, $spkHintText] = match (true) {
+            $spk->status === \App\Enums\StatusSpk::DRAF => ['Draf SPK Belum Diterbitkan', 'Periksa kembali rute tahapan di bawah, lalu klik Terbitkan SPK di kanan atas agar BOM dan penugasan operator dapat berjalan.'],
+            $spkStep === 1 => ['Langkah 1: Siapkan Bahan (BOM) & Minta ke Gudang', 'Tetapkan BOM pada tab Kebutuhan bahan lalu kirim permintaan bahan ke Gudang agar operator memiliki kuota bahan untuk dikerjakan.'],
+            $spkStep === 2 => ['Langkah 2: Pilih Operator untuk Setiap Tahap', 'Buka tab Tahap dan operator lalu klik Pilih Operator untuk menunjuk satu penanggung jawab di tiap tahap.'],
+            $spkStep === 3 => [
+                'Langkah 3: Produksi & Pemeriksaan QC Berjalan',
+                ! empty($handoverBlockers)
+                    ? 'Masih ada tanggungan: '.implode(', ', $handoverBlockers).'. Selesaikan sebelum serah terima ke Gudang.'
+                    : ($kapasitasBahan <= 0 && $hasBom
+                        ? 'Menunggu penyerahan bahan dari Gudang agar kapasitas produksi terbuka (kapasitas bahan saat ini 0 tas).'
+                        : "Kapasitas bahan tersedia untuk {$kapasitasBahan} tas. Operator mencatat hasil tiap tahap dan Staf QC memeriksa hingga Pra-Packing lolos QC."),
+            ],
+            $spkStep === 4 => $waitingWarehouse
+                ? ['Langkah 4: Menunggu Konfirmasi Gudang', 'Dokumen serah terima sudah dikirim. Menunggu Petugas Gudang mengonfirmasi penerimaan barang jadi.']
+                : ['Langkah 4: Ajukan Serah Terima ke Gudang', "Sudah ada {$sisaHasilSiapSerah} pcs lolos QC Pra-Packing. Klik tombol Ajukan Serah Terima ke Gudang pada tab Serah terima ke Gudang."],
+            $spkStep === 5 => ['Langkah 5: Tutup SPK', 'Seluruh hasil produksi sudah diterima Gudang. Klik tombol Tutup SPK di kanan atas untuk menyelesaikan SPK.'],
+            default => ['SPK Selesai & Ditutup', 'Seluruh proses produksi, QC, dan serah terima ke Gudang pada SPK ini telah tuntas.'],
+        };
     @endphp
+
+    @if($spk->status !== \App\Enums\StatusSpk::DRAF)
+        <x-ui.step-progress
+            :steps="['Siapkan Bahan (BOM)', 'Pilih Operator', 'Produksi & QC', 'Serah Terima Gudang', 'Tutup SPK']"
+            :currentStep="$spkStep"
+            :hintTitle="$spkHintTitle"
+            :hintText="$spkHintText"
+        />
+    @else
+        <x-ui.alert type="info">{{ $spkHintTitle }} — {{ $spkHintText }}</x-ui.alert>
+    @endif
+
+    @if(auth()->user()->can('manage-spk') && $spk->status === \App\Enums\StatusSpk::DISERAHKAN)
+        @php $kurangTarget = $spk->jumlah_selesai_baik < $spk->jumlah_target; @endphp
+        <x-ui.modal name="modal-tutup-spk" title="Tutup SPK {{ $spk->nomor_spk }}" maxWidth="md">
+            <form method="POST" action="{{ route('produksi.spk.close', $spk) }}" class="space-y-4">
+                @csrf
+                <div class="grid grid-cols-3 gap-2 p-3 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB] text-xs">
+                    <div><span class="text-[#6B7280] block">Target</span><strong>{{ number_format($spk->jumlah_target) }} pcs</strong></div>
+                    <div><span class="text-[#6B7280] block">Hasil Baik</span><strong class="text-[#16A34A]">{{ number_format($spk->jumlah_selesai_baik) }} pcs</strong></div>
+                    <div><span class="text-[#6B7280] block">Rusak Permanen</span><strong class="text-[#DC2626]">{{ number_format($spk->jumlah_rusak_permanen) }} pcs</strong></div>
+                </div>
+                @if($kurangTarget)
+                    <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                        Hasil baik kurang dari target SPK ({{ number_format($spk->jumlah_rusak_permanen) }} pcs rusak permanen). Wajib isi alasan dan keputusan penutupan.
+                    </div>
+                @endif
+                <x-ui.input
+                    :label="$kurangTarget ? 'Alasan dan keputusan kekurangan' : 'Catatan penutupan (Opsional)'"
+                    name="catatan_penutupan"
+                    placeholder="Contoh: Seluruh hasil baik telah diterima Gudang"
+                    :required="$kurangTarget"
+                />
+                <div class="flex justify-end gap-2">
+                    <x-ui.button type="button" variant="secondary" x-on:click="$dispatch('close-modal', 'modal-tutup-spk')">Batal</x-ui.button>
+                    <x-ui.button type="submit" variant="primary" icon="lock">Konfirmasi Tutup SPK</x-ui.button>
+                </div>
+            </form>
+        </x-ui.modal>
+    @endif
 
     <div class="bg-white rounded-xl border border-line">
         <x-ui.acuan :spk="$spk" embedded />
@@ -119,31 +198,44 @@
 
         <div x-cloak x-show="tab === 'tahapan'" class="grid grid-cols-1 md:grid-cols-2 gap-4">
             @foreach($spk->tahapan as $tahap)
-                @php $finished = $tahap->progresProduksi->sum('qty_selesai'); @endphp
+                @php
+                    $finished = $tahap->progresProduksi->sum('qty_selesai');
+                    $tahapOpenRework = $tahap->pengajuanQc->flatMap->pemeriksaanQc->flatMap->rework
+                        ->whereNotIn('status', ['selesai_lolos', 'rusak_permanen', 'diteruskan'])
+                        ->sum(fn ($rw) => $rw->sisaPerbaikan());
+                @endphp
                 <x-ui.card>
                     <div class="flex items-start justify-between gap-3 mb-3">
                         <div>
                             <span class="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Tahap {{ $tahap->urutan }}</span>
                             <h3 class="text-base font-bold text-[#253047]">{{ $tahap->nama_tahap_snapshot }}</h3>
-                                <p class="text-xs text-slate-600">{{ $tahap->jadwal_mulai?->format('d/m H:i') ?? 'Belum dijadwalkan' }} {{ $tahap->jadwal_selesai?->format('– d/m H:i') }} {{ $tahap->alokasiMesin->first()?->mesin?->nama }}</p>
-                            @if($tahap->wajib_qc)
-                                <p class="text-sm mt-2">{{ $tahap->standar_qc_snapshot }}</p>
-                            @endif
+                            <p class="text-xs text-slate-600">{{ $tahap->jadwal_mulai?->format('d/m H:i') ?? 'Belum dijadwalkan' }} {{ $tahap->jadwal_selesai?->format('– d/m H:i') }} {{ $tahap->alokasiMesin->first()?->mesin?->nama }}</p>
                         </div>
-                        <x-ui.badge :variant="$tahap->status === 'selesai' ? 'green' : 'blue'">
-                            {{ str_replace('qc', 'QC', ucfirst(str_replace('_', ' ', $tahap->status))) }}
-                        </x-ui.badge>
+                        <div class="flex flex-wrap items-center justify-end gap-1.5">
+                            @if($tahapOpenRework > 0)
+                                <x-ui.badge variant="yellow">Rework {{ $tahapOpenRework }} pcs</x-ui.badge>
+                            @endif
+                            <x-ui.badge :variant="$tahap->status === 'selesai' ? 'green' : 'blue'">
+                                {{ str_replace('qc', 'QC', ucfirst(str_replace('_', ' ', $tahap->status))) }}
+                            </x-ui.badge>
+                        </div>
                     </div>
 
                     <div class="space-y-2 mb-4 text-sm">
                         <p>{{ $finished }} dari {{ $tahap->target_qty }} pcs selesai dikerjakan</p>
                         <progress class="quantity-track" aria-label="Pengerjaan tahap" value="{{ $finished }}" max="{{ max(1,$tahap->target_qty) }}"></progress>
                         <p class="text-xs text-slate-600">{{ $tahap->wajib_qc ? $tahap->qty_lolos_qc.' pcs lolos QC' : 'Tahap tanpa QC' }}</p>
-                                @if($tahap->jumlah_tenaga_kerja)<p>Rencana tenaga kerja {{ $tahap->jumlah_tenaga_kerja }} orang</p>@endif
-                                @if($tahap->alasan_tanpa_qc)<p>Pengecualian QC · {{ $tahap->alasan_tanpa_qc }}</p>@endif
-                                @if($progress = $tahap->progresProduksi->sortByDesc('updated_at')->first())
-                                    <p class="text-xs">Diperbarui {{ $progress->updated_at->format('d/m/Y H:i') }} · {{ $progress->hambatan }}</p>
-                                @endif
+                        @if($tahap->jumlah_tenaga_kerja)<p class="text-xs text-slate-600">Rencana tenaga kerja {{ $tahap->jumlah_tenaga_kerja }} orang</p>@endif
+                        @if($tahap->alasan_tanpa_qc)<p class="text-xs text-amber-800">Pengecualian QC · {{ $tahap->alasan_tanpa_qc }}</p>@endif
+                        @if($progress = $tahap->progresProduksi->sortByDesc('updated_at')->first())
+                            <p class="text-xs text-slate-600">Diperbarui {{ $progress->updated_at->format('d/m/Y H:i') }}@if($progress->hambatan) · {{ $progress->hambatan }}@endif</p>
+                        @endif
+                        @if($tahap->wajib_qc && $tahap->standar_qc_snapshot)
+                            <details class="text-xs text-slate-600">
+                                <summary class="hover:text-ink cursor-pointer">Lihat standar mutu QC</summary>
+                                <p class="mt-1.5">{{ $tahap->standar_qc_snapshot }}</p>
+                            </details>
+                        @endif
                     </div>
 
                     <div class="pt-3 border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
@@ -244,6 +336,23 @@
                             <x-ui.button type="submit" variant="primary" icon="send" class="w-full">Kirim Permintaan Bahan ke Gudang</x-ui.button>
                         </form>
                     @endcan
+
+                    @if($spk->permintaanBahan->isNotEmpty())
+                        <details class="mt-4 text-xs text-slate-600">
+                            <summary class="cursor-pointer font-semibold text-ink">Riwayat permintaan bahan ke Gudang ({{ $spk->permintaanBahan->count() }})</summary>
+                            <div class="mt-2 space-y-2">
+                                @foreach($spk->permintaanBahan as $pmb)
+                                    <div class="p-3 rounded-lg bg-[#F6F7FB] border border-[#E5E7EB] flex items-center justify-between gap-2">
+                                        <div>
+                                            <p class="font-semibold text-[#253047]">{{ $pmb->nomor_permintaan }}</p>
+                                            <p class="text-[11px] text-[#6B7280]">Dibutuhkan: {{ $pmb->tanggal_dibutuhkan?->format('d/m/Y') }}</p>
+                                        </div>
+                                        <x-ui.badge :variant="$pmb->status === 'terpenuhi' ? 'green' : 'yellow'">{{ ucfirst(str_replace('_', ' ', $pmb->status)) }}</x-ui.badge>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </details>
+                    @endif
                 @else
                     <x-ui.empty-state icon="layers" title="Belum ada daftar bahan (BOM)" description="Pilih bahan baku di formulir sebelah kanan." />
                 @endif
@@ -354,6 +463,11 @@
                                 <p class="font-semibold">Ajukan Serah Terima Hasil ke Gudang ({{ number_format($sisaHasilSiapSerah) }} pcs siap serah)</p>
                                 <p class="mt-0.5">Hasil baik yang sudah lolos QC Pra-Packing akan dikirim ke antrean penerimaan Gudang.</p>
                             </div>
+                            @if(! empty($handoverBlockers))
+                                <div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                                    Selesaikan dulu sebelum serah terima: {{ implode(', ', $handoverBlockers) }}.
+                                </div>
+                            @endif
                             <div class="flex flex-col sm:flex-row gap-3 sm:items-end">
                                 <div class="flex-1">
                                     <x-ui.input label="Catatan Serah Terima (Opsional)" name="catatan" placeholder="Misal: Hasil selesai QC Pra-Packing" />
@@ -361,6 +475,14 @@
                                 <x-ui.button type="submit" size="sm" variant="primary" icon="package-check">Ajukan Serah Terima ke Gudang</x-ui.button>
                             </div>
                         </form>
+                    @elseif($spkTerbuka && ! $waitingWarehouse && ($currentUser->hasRole(\App\Enums\RoleCode::KEPALA_PRODUKSI) || $currentUser->hasRole(\App\Enums\RoleCode::OPERATOR_PRODUKSI)))
+                        <div class="mt-4 rounded-xl bg-[#F6F7FB] border border-[#E5E7EB] p-3.5 text-xs text-[#6B7280]">
+                            @if($sisaHasilSiapSerah === 0)
+                                Tombol serah terima akan aktif setelah tahap akhir <strong class="text-[#253047]">Pemeriksaan Akhir &amp; Pra-Packing</strong> memiliki hasil lolos QC.
+                            @else
+                                Menunggu operator Pra-Packing atau Kepala Produksi mengajukan serah terima.
+                            @endif
+                        </div>
                     @endif
                 </x-ui.card>
 

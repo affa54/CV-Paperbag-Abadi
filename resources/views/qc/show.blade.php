@@ -95,7 +95,14 @@
                     @foreach($pem->detailCacat as $defect)
                         <p>{{ $defect->kategoriCacat->nama }} · {{ $defect->qty_cacat }} pcs · {{ $defect->dugaan_penyebab }} · {{ str_replace('_',' ', $defect->tindakan_disarankan) }}</p>
                     @endforeach
-                    @foreach($pem->rework as $rw)<p>{{ $rw->nomor_rework }} · {{ str_replace('_',' ', $rw->status) }} · {{ $rw->qty_diperbaiki }} diperbaiki</p>@endforeach
+                    @foreach($pem->rework as $rw)
+                        <p>
+                            {{ $rw->nomor_rework }} · {{ str_replace('_',' ', $rw->status) }} · {{ $rw->qty_diperbaiki }} diperbaiki
+                            @if(auth()->user()->can('perform-qc') && in_array($rw->status, ['menunggu_perbaikan', 'sedang_diperbaiki'], true) && $rw->sisaPerbaikan() > 0)
+                                · <a href="{{ route('qc.rusak-permanen.index') }}" class="underline font-medium text-[#DC2626]">Ajukan rusak permanen</a>
+                            @endif
+                        </p>
+                    @endforeach
                     @foreach($pem->rusakPermanen as $reject)<p>Rusak {{ $reject->qty_rusak }} pcs · {{ $reject->status }} · {{ $reject->catatan_keputusan }}</p>@endforeach
                     <p class="text-[#6B7280]">Pemeriksa: {{ $pem->stafQc?->name }}</p>
                 </div>
